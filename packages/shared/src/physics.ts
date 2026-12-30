@@ -27,12 +27,13 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + diff * clamp(t, 0, 1);
 }
 
-export function createDefaultCosmetics(team: Team, modelId = 'apex-gt'): CarCosmetics {
+export function createDefaultCosmetics(team: Team, modelId = 'apex-gt', wrapId = '67lord'): CarCosmetics {
   return {
     modelId,
-    paintHex: team === 'blue' ? '#00c8ff' : '#ff6b1a',
-    accentHex: '#e2e8f0',
-    boostColor: team === 'blue' ? '#38bdf8' : '#ff8c00',
+    paintHex: team === 'blue' ? '#00e5ff' : '#ff6a00',
+    accentHex: '#f1f5f9',
+    boostColor: team === 'blue' ? '#00f0ff' : '#ff2a9d',
+    wrapId,
     explosionStyle: team === 'blue' ? 'plasma' : 'solar',
   };
 }
@@ -536,20 +537,47 @@ function stepPhysicsBody(
       car.wheelSpin += dt * 4.0;
     }
 
-    // ROCKET BOOST
+    // ROCKET BOOST — lifts you straight into the air like Rocket League Sideswipe!
+    const wasBoosting = car.isBoosting;
     car.isBoosting = input.boost && car.boost > 0.5;
     if (car.isBoosting) {
+      // Pressing boost on the floor/walls launches the car airborne (unless actively pushing straight down!)
+      if (car.grounded) {
+        const pushIntoFloor = stickX * car.normalX + stickY * car.normalY < -0.45;
+        if (!pushIntoFloor) {
+          car.grounded = false;
+          car.surface = 'air';
+          // Immediate rocket-liftoff impulse along surface normal!
+          if (!wasBoosting) {
+            car.vx += car.normalX * PHYSICS.BOOST_LIFTOFF_IMPULSE;
+            car.vy += car.normalY * PHYSICS.BOOST_LIFTOFF_IMPULSE;
+          } else {
+            car.vx += car.normalX * 5.2;
+            car.vy += car.normalY * 5.2;
+          }
+          // Aim car nose upward into the sky (follows stick if pushing up, otherwise ~36 deg climb!)
+          if (stickActive && stickY > 0.12) {
+            car.angle = Math.atan2(stickY, stickX);
+          } else {
+            const climbAngle = car.facing >= 0 ? 0.64 : Math.PI - 0.64;
+            car.angle = lerpAngle(car.angle, climbAngle, 0.72);
+          }
+        }
+      } else if (!stickActive && car.flipTimer <= 0) {
+        // Holding bare Boost in mid-air gently pitches nose upward (~42 deg) so you soar smoothly!
+        const soarAngle = car.facing >= 0 ? 0.74 : Math.PI - 0.74;
+        car.angle = lerpAngle(car.angle, soarAngle, dt * 6.5);
+      }
+
       const bx = Math.cos(car.angle);
       const by = Math.sin(car.angle);
       car.vx += bx * PHYSICS.BOOST_ACCEL * dt;
-      car.vy += by * PHYSICS.BOOST_ACCEL * dt;
+      // Add subtle upward rocket lift bias when boosting near-horizontally in air so you stay aloft!
+      const extraLift = !car.grounded && by > -0.25 ? 7.5 : 0;
+      car.vy += (by * PHYSICS.BOOST_ACCEL + extraLift) * dt;
+
       if (state.mode !== 'freeplay') {
         car.boost = Math.max(0, car.boost - PHYSICS.BOOST_DRAIN * dt);
-      }
-      // Boosting downward into the air off a wall detaches cleanly
-      if (car.grounded && bx * car.normalX + by * car.normalY > 0.35) {
-        car.grounded = false;
-        car.surface = 'air';
       }
     }
 

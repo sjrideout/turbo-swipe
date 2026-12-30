@@ -1,84 +1,108 @@
 {
-  "pipeline": "Blender 5.3.1 Headless CC0 Simplifier",
+  "pipeline": "Blender 5.3.1 Headless CC0 + Custom Fleet Pipeline",
   "cars": [
     {
       "id": "apex-gt",
       "name": "Apex GT",
-      "file": "/models/apex-gt.glb",
+      "file": "models/apex-gt.glb",
       "source": "Quaternius Realistic Car Pack (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 3078,
       "trisAfter": 1200,
       "reductionPct": 61.0,
       "bytesBefore": 75180,
-      "bytesAfter": 93268
+      "bytesAfter": 110072
     },
     {
       "id": "hyper-viper",
       "name": "Hyper Viper",
-      "file": "/models/hyper-viper.glb",
+      "file": "models/hyper-viper.glb",
       "source": "Quaternius Realistic Car Pack (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 3148,
       "trisAfter": 1224,
       "reductionPct": 61.1,
       "bytesBefore": 76044,
-      "bytesAfter": 121344
+      "bytesAfter": 138696
     },
     {
       "id": "interceptor",
       "name": "Interceptor",
-      "file": "/models/interceptor.glb",
+      "file": "models/interceptor.glb",
       "source": "Quaternius Realistic Car Pack (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 3232,
       "trisAfter": 1246,
       "reductionPct": 61.4,
       "bytesBefore": 79948,
-      "bytesAfter": 123744
+      "bytesAfter": 141600
     },
     {
       "id": "octane-sedan",
       "name": "Octane RS",
-      "file": "/models/octane-sedan.glb",
+      "file": "models/octane-sedan.glb",
       "source": "Kenney Car Kit 3.1 (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2088,
       "trisAfter": 953,
       "reductionPct": 54.4,
       "bytesBefore": 177676,
-      "bytesAfter": 69904
+      "bytesAfter": 90164
     },
     {
       "id": "turbo-hatch",
       "name": "Turbo Hatch",
-      "file": "/models/turbo-hatch.glb",
+      "file": "models/turbo-hatch.glb",
       "source": "Kenney Car Kit 3.1 (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2088,
       "trisAfter": 954,
       "reductionPct": 54.3,
       "bytesBefore": 197804,
-      "bytesAfter": 70988
+      "bytesAfter": 91492
     },
     {
       "id": "titan-suv",
       "name": "Titan SUV",
-      "file": "/models/titan-suv.glb",
+      "file": "models/titan-suv.glb",
       "source": "Kenney Car Kit 3.1 (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2086,
       "trisAfter": 937,
       "reductionPct": 55.1,
       "bytesBefore": 175908,
-      "bytesAfter": 70088
+      "bytesAfter": 90332
+    },
+    {
+      "id": "mega-hummer",
+      "name": "Mega Hummer",
+      "file": "models/mega-hummer.glb",
+      "source": "CC0 Kenney SUV + Blender Monster Truck Lift",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 2086,
+      "trisAfter": 1461,
+      "reductionPct": 30.0,
+      "bytesBefore": 175908,
+      "bytesAfter": 107796
+    },
+    {
+      "id": "hex-crawler",
+      "name": "Hex Crawler",
+      "file": "models/hex-crawler.glb",
+      "source": "Custom Blender 6-Legged Mech Walker (CC0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 784,
+      "trisAfter": 784,
+      "reductionPct": 0.0,
+      "bytesBefore": 69220,
+      "bytesAfter": 69220
     }
   ],
   "props": {
     "ball": {
-      "file": "/models/ball.glb",
+      "file": "models/ball.glb",
       "tris": 160,
-      "bytes": 15444
+      "bytes": 15472
     }
   }
 }

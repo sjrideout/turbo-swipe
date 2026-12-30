@@ -2,13 +2,14 @@ export type Team = 'blue' | 'orange';
 export type MatchPhase = 'lobby' | 'countdown' | 'playing' | 'goal' | 'overtime_countdown' | 'finished';
 export type SurfaceType = 'air' | 'floor' | 'ceiling' | 'left_wall' | 'right_wall' | 'corner';
 export type ShotType = 'normal' | 'red' | 'gold' | 'purple';
-export type BotDifficulty = 'rookie' | 'pro' | 'allstar';
+export type BotDifficulty = 'chill' | 'rookie' | 'pro' | 'allstar';
 
 export interface CarCosmetics {
   modelId: string;
   paintHex: string;
   accentHex: string;
   boostColor: string;
+  wrapId?: string;
   explosionStyle: 'nova' | 'plasma' | 'solar' | 'cyber';
 }
 

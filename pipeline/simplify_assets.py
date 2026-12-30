@@ -1,12 +1,15 @@
 """
-Turbo Swipe — Blender 5.x CC0 Asset Simplification & Rigging Pipeline
----------------------------------------------------------------------
-Imports CC0 3D car models (Kenney Car Kit 3.1 + Quaternius Realistic Car Pack),
-simplifies geometry via Weld + Collapse Decimation for 120Hz iPhone 17+ GPUs,
-normalizes scale/orientation (+X forward, +Y up in glTF, wheels flush at Y=0),
-separates wheel pivots for real-time spin, attaches twin rocket boost thrusters,
-assigns PBR team-paintable material slots, and exports ultra-compact GLB files.
-Also builds the optimized low-poly Rocket Arena soccer ball and boost pad.
+Turbo Swipe — Blender 5.x CC0 Asset Simplification, UV Wrap & Custom Fleet Pipeline
+-----------------------------------------------------------------------------------
+1. Imports 6 CC0 1.0 car models (Quaternius Realistic Car Pack + Kenney Car Kit 3.1),
+   simplifies geometry via Weld + Collapse Decimate, normalizes scale & +X forward,
+   generates clean side/top planar wrap UVs for 67LORD sponsor racing liveries,
+   separates wheel pivots, and attaches twin rocket thrusters.
+2. Builds `mega-hummer.glb`: Monster-Truck Hummer based on CC0 Titan SUV lifted on
+   massive oversized knobby monster tires, chrome bull-bar, roof lightbar, and quad thrusters.
+3. Builds `hex-crawler.glb`: 6-legged articulated sci-fi spider/crawler mech with two
+   alternating tripod gait leg groups (`legs_a`, `legs_b`) for live walking animation + twin jetpack.
+4. Builds `ball.glb`: Faceted low-poly glowing Rocket Arena soccer ball.
 """
 
 import bpy
@@ -21,7 +24,7 @@ RAW_DIR = os.path.join(ROOT, "assets-raw")
 OUT_DIR = os.path.join(ROOT, "client", "public", "models")
 os.makedirs(OUT_DIR, exist_ok=True)
 
-TARGET_LENGTH = 2.45  # meters along +X (matches Sideswipe car physics hitbox)
+TARGET_LENGTH = 2.45
 
 CARS = [
     {
@@ -123,14 +126,14 @@ def make_pbr_mat(name, color, metallic=0.2, roughness=0.35, emission=None, emiss
 
 def create_standard_materials():
     return {
-        "primary": make_pbr_mat("CarPaint_Primary", (0.12, 0.62, 1.0), metallic=0.55, roughness=0.24),
-        "accent": make_pbr_mat("CarPaint_Accent", (0.85, 0.90, 0.96), metallic=0.65, roughness=0.28),
-        "glass": make_pbr_mat("CarGlass", (0.06, 0.10, 0.16), metallic=0.85, roughness=0.10),
-        "dark": make_pbr_mat("CarTrim_Dark", (0.08, 0.09, 0.11), metallic=0.25, roughness=0.65),
+        "primary": make_pbr_mat("CarPaint_Primary", (0.12, 0.62, 1.0), metallic=0.55, roughness=0.22),
+        "accent": make_pbr_mat("CarPaint_Accent", (0.88, 0.92, 0.98), metallic=0.72, roughness=0.22),
+        "glass": make_pbr_mat("CarGlass", (0.06, 0.10, 0.16), metallic=0.88, roughness=0.08),
+        "dark": make_pbr_mat("CarTrim_Dark", (0.08, 0.09, 0.12), metallic=0.30, roughness=0.60),
         "tire": make_pbr_mat("CarTire", (0.06, 0.06, 0.07), metallic=0.05, roughness=0.85),
-        "rim": make_pbr_mat("CarRim", (0.80, 0.84, 0.90), metallic=0.88, roughness=0.20),
-        "headlight": make_pbr_mat("CarHeadlight", (1.0, 0.98, 0.90), metallic=0.1, roughness=0.15, emission=(1.0, 0.97, 0.85), emission_strength=3.0),
-        "taillight": make_pbr_mat("CarTaillight", (1.0, 0.15, 0.10), metallic=0.1, roughness=0.20, emission=(1.0, 0.12, 0.08), emission_strength=2.5),
+        "rim": make_pbr_mat("CarRim", (0.82, 0.86, 0.92), metallic=0.90, roughness=0.18),
+        "headlight": make_pbr_mat("CarHeadlight", (1.0, 0.98, 0.90), metallic=0.1, roughness=0.15, emission=(1.0, 0.97, 0.85), emission_strength=3.2),
+        "taillight": make_pbr_mat("CarTaillight", (1.0, 0.15, 0.10), metallic=0.1, roughness=0.20, emission=(1.0, 0.12, 0.08), emission_strength=2.8),
         "thruster": make_pbr_mat("CarThrusterGlow", (0.20, 0.85, 1.0), metallic=0.2, roughness=0.15, emission=(0.25, 0.85, 1.0), emission_strength=4.5),
     }
 
@@ -144,33 +147,58 @@ def count_tris(objs):
     return total
 
 
+def generate_wrap_uvs(obj):
+    """
+    Projects crisp side-view + top-view wrap UVs onto car body so racing stripes,
+    67LORD fake sponsor logos, and door numbers render sharp & readable from the Sideswipe camera!
+    """
+    mesh = obj.data
+    while len(mesh.uv_layers) > 0:
+        mesh.uv_layers.remove(mesh.uv_layers[0])
+    uv_layer = mesh.uv_layers.new(name="WrapUV")
+
+    verts = mesh.vertices
+    xs = [v.co.x for v in verts]
+    ys = [v.co.y for v in verts]
+    zs = [v.co.z for v in verts]
+    min_x, max_x = min(xs, default=-1.2), max(xs, default=1.2)
+    min_y, max_y = min(ys, default=-0.6), max(ys, default=0.6)
+    min_z, max_z = min(zs, default=0.0), max(zs, default=1.0)
+    span_x = max(0.01, max_x - min_x)
+    span_y = max(0.01, max_y - min_y)
+    span_z = max(0.01, max_z - min_z)
+
+    for poly in mesh.polygons:
+        n = poly.normal
+        is_top = abs(n.z) > 0.65
+        for li in poly.loop_indices:
+            v = verts[mesh.loops[li].vertex_index].co
+            u = (v.x - min_x) / span_x
+            if is_top:
+                # Map roof/hood across upper racing-stripe band (v in [0.55, 0.98])
+                vv = 0.55 + ((v.y - min_y) / span_y) * 0.43
+            else:
+                # Map sides cleanly to sponsor/number band (v in [0.05, 0.54])
+                vv = 0.05 + ((v.z - min_z) / span_z) * 0.49
+            uv_layer.data[li].uv = (u, vv)
+
+
 def simplify_mesh(obj, ratio):
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
-
-    # Weld close vertices first
     weld = obj.modifiers.new(name="Weld", type="WELD")
     weld.merge_threshold = 0.0025
     bpy.ops.object.modifier_apply(modifier=weld.name)
-
-    # Collapse decimation preserves silhouettes & UV/material boundaries cleanly
     dec = obj.modifiers.new(name="Decimate", type="DECIMATE")
     dec.decimate_type = "COLLAPSE"
     dec.ratio = ratio
     dec.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=dec.name)
-
-    # Ensure clean flat/auto-styled crisp shading for low-poly arcade look
     bpy.ops.object.shade_flat()
     obj.select_set(False)
 
 
 def classify_kenney_faces(obj, mats):
-    """
-    Kenney Car Kit uses a single palette texture ('colormap.png').
-    Sample each face's average UV pixel from colormap.png (or fall back to face position)
-    so we convert it into crisp team-paintable PBR materials with ZERO runtime textures!
-    """
     img = None
     for m in obj.data.materials:
         if m and m.use_nodes:
@@ -185,21 +213,14 @@ def classify_kenney_faces(obj, mats):
         if w > 0 and h > 0:
             pixels = list(img.pixels[:])
 
-    mat_list = [
-        mats["primary"],   # 0
-        mats["accent"],    # 1
-        mats["glass"],     # 2
-        mats["dark"],      # 3
-        mats["headlight"], # 4
-        mats["taillight"], # 5
-    ]
+    mat_list = [mats["primary"], mats["accent"], mats["glass"], mats["dark"], mats["headlight"], mats["taillight"]]
     obj.data.materials.clear()
     for m in mat_list:
         obj.data.materials.append(m)
 
     uv_layer = obj.data.uv_layers.active
     for poly in obj.data.polygons:
-        assigned = 0  # primary by default
+        assigned = 0
         if pixels is not None and uv_layer is not None:
             u = sum(uv_layer.data[li].uv.x for li in poly.loop_indices) / len(poly.loop_indices)
             v = sum(uv_layer.data[li].uv.y for li in poly.loop_indices) / len(poly.loop_indices)
@@ -209,31 +230,27 @@ def classify_kenney_faces(obj, mats):
             r, g, b = pixels[idx], pixels[idx + 1], pixels[idx + 2]
             lum = 0.299 * r + 0.587 * g + 0.114 * b
             sat = max(r, g, b) - min(r, g, b)
-            # Classify palette swatches cleanly
             if lum < 0.18:
-                assigned = 3  # dark trim / grille / underbody
+                assigned = 3
             elif r > 0.78 and g > 0.78 and b < 0.55:
-                assigned = 4  # yellow/warm headlight
+                assigned = 4
             elif r > 0.75 and g < 0.25 and b < 0.25 and poly.center.x < -0.5:
-                assigned = 5  # taillight
-            elif b > r + 0.08 and lum > 0.35 and lum < 0.78 and poly.center.z > 0.45:
-                assigned = 2  # windshield / glass
-            elif sat < 0.10 and lum >= 0.18 and lum < 0.60:
+                assigned = 5
+            elif b > r + 0.08 and 0.35 < lum < 0.78 and poly.center.z > 0.45:
+                assigned = 2
+            elif sat < 0.10 and 0.18 <= lum < 0.60:
                 assigned = 2 if poly.center.z > 0.52 else 3
             elif sat < 0.12 and lum >= 0.60:
-                assigned = 1  # silver/white accent trim
+                assigned = 1
             else:
-                assigned = 0  # primary paintable body!
+                assigned = 0
         poly.material_index = assigned
 
 
 def classify_kenney_wheel(obj, mats):
-    """Assign dark tire + metallic rim on Kenney wheel meshes by radial distance."""
     obj.data.materials.clear()
-    obj.data.materials.append(mats["tire"])  # 0
-    obj.data.materials.append(mats["rim"])   # 1
-
-    # Wheel sits centered at local origin after pivot reset
+    obj.data.materials.append(mats["tire"])
+    obj.data.materials.append(mats["rim"])
     verts = [v.co for v in obj.data.vertices]
     max_r = max((math.hypot(v.x, v.z) for v in verts), default=0.3)
     for poly in obj.data.polygons:
@@ -265,36 +282,46 @@ def remap_quaternius_materials(obj, cfg, mats, is_wheel=False):
         obj.data.materials.append(m)
 
 
-def add_rocket_thrusters(car_min_x, car_z_mid, mats):
-    """Adds twin low-poly angled rocket booster cones at the rear of the car (-X)."""
+def join_group(group, name):
+    if not group:
+        return None
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in group:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = group[0]
+    if len(group) > 1:
+        bpy.ops.object.join()
+    res = bpy.context.view_layer.objects.active
+    res.name = name
+    return res
+
+
+def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), scale=1.0):
     created = []
-    for side in (-1, 1):
-        y_off = side * 0.24
-        # Outer metallic nozzle (8-sided cylinder for ultra-low poly)
+    for i, y_off in enumerate(y_offsets):
         bpy.ops.mesh.primitive_cone_add(
             vertices=8,
-            radius1=0.115,
-            radius2=0.075,
-            depth=0.22,
-            location=(car_min_x - 0.06, y_off, car_z_mid),
+            radius1=0.115 * scale,
+            radius2=0.075 * scale,
+            depth=0.22 * scale,
+            location=(car_min_x - 0.06 * scale, y_off, car_z_mid),
             rotation=(0.0, math.pi / 2.0, 0.0),
         )
         nozzle = bpy.context.active_object
-        nozzle.name = f"thruster_nozzle_{'l' if side > 0 else 'r'}"
+        nozzle.name = f"thruster_nozzle_{i}"
         nozzle.data.materials.append(mats["dark"])
         bpy.ops.object.shade_flat()
         created.append(nozzle)
 
-        # Inner glowing core disk
         bpy.ops.mesh.primitive_cylinder_add(
             vertices=8,
-            radius=0.082,
-            depth=0.05,
-            location=(car_min_x - 0.14, y_off, car_z_mid),
+            radius=0.082 * scale,
+            depth=0.05 * scale,
+            location=(car_min_x - 0.14 * scale, y_off, car_z_mid),
             rotation=(0.0, math.pi / 2.0, 0.0),
         )
         core = bpy.context.active_object
-        core.name = f"thruster_core_{'l' if side > 0 else 'r'}"
+        core.name = f"thruster_core_{i}"
         core.data.materials.append(mats["thruster"])
         bpy.ops.object.shade_flat()
         created.append(core)
@@ -313,7 +340,6 @@ def process_car(cfg):
     tris_before = count_tris(meshes)
     bytes_before = os.path.getsize(path)
 
-    # Clear parenting while keeping world transforms, then delete non-meshes
     bpy.ops.object.select_all(action="DESELECT")
     for obj in meshes:
         obj.select_set(True)
@@ -324,33 +350,25 @@ def process_car(cfg):
         if obj.type != "MESH":
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    # Rotate +90 deg around Z so front (-Y) points along +X (Sideswipe forward!)
     rot_z = Matrix.Rotation(math.pi / 2.0, 4, "Z")
     for obj in meshes:
         obj.matrix_world = rot_z @ obj.matrix_world
 
-    # Apply transforms on all meshes
     bpy.ops.object.select_all(action="DESELECT")
     for obj in meshes:
         obj.select_set(True)
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-    # Compute overall bounding box
     all_pts = [obj.matrix_world @ Vector(c) for obj in meshes for c in obj.bound_box]
-    min_x = min(p.x for p in all_pts)
-    max_x = max(p.x for p in all_pts)
-    min_y = min(p.y for p in all_pts)
-    max_y = max(p.y for p in all_pts)
+    min_x, max_x = min(p.x for p in all_pts), max(p.x for p in all_pts)
+    min_y, max_y = min(p.y for p in all_pts), max(p.y for p in all_pts)
     min_z = min(p.z for p in all_pts)
-    max_z = max(p.z for p in all_pts)
 
-    length = max_x - min_x
-    scale_f = TARGET_LENGTH / length
+    scale_f = TARGET_LENGTH / (max_x - min_x)
     cx = (min_x + max_x) * 0.5
     cy = (min_y + max_y) * 0.5
 
-    # Normalize: center X/Y at 0, bottom flush at Z=0, exact length = TARGET_LENGTH
     for obj in meshes:
         for v in obj.data.vertices:
             v.co.x = (v.co.x - cx) * scale_f
@@ -358,55 +376,29 @@ def process_car(cfg):
             v.co.z = (v.co.z - min_z) * scale_f
         obj.data.update()
 
-    # Separate body meshes vs front wheels vs back wheels
-    body_objs = []
-    front_wheel_objs = []
-    back_wheel_objs = []
+    body_objs, front_wheel_objs, back_wheel_objs = [], [], []
     for obj in meshes:
-        lname = obj.name.lower()
-        if "wheel" in lname:
-            # Check average X to determine front (+X) vs back (-X)
+        if "wheel" in obj.name.lower():
             avg_x = sum(v.co.x for v in obj.data.vertices) / max(1, len(obj.data.vertices))
-            if avg_x >= 0:
-                front_wheel_objs.append(obj)
-            else:
-                back_wheel_objs.append(obj)
+            (front_wheel_objs if avg_x >= 0 else back_wheel_objs).append(obj)
         else:
             body_objs.append(obj)
 
     mats = create_standard_materials()
-
-    # Join body parts into single draw-call-optimized mesh (before decimation)
-    def join_group(group, name):
-        if not group:
-            return None
-        bpy.ops.object.select_all(action="DESELECT")
-        for o in group:
-            o.select_set(True)
-        bpy.context.view_layer.objects.active = group[0]
-        if len(group) > 1:
-            bpy.ops.object.join()
-        res = bpy.context.view_layer.objects.active
-        res.name = name
-        return res
-
     body = join_group(body_objs, "car_body")
     wheel_front = join_group(front_wheel_objs, "wheel_front")
     wheel_back = join_group(back_wheel_objs, "wheel_back")
 
-    # Remap materials BEFORE decimation (Kenney UVs are intact before decimate)
     if cfg["is_kenney"]:
         classify_kenney_faces(body, mats)
     else:
         remap_quaternius_materials(body, cfg, mats, is_wheel=False)
 
-    # Simplify body & wheels via Blender Weld + Collapse Decimate
     simplify_mesh(body, cfg["body_ratio"])
 
     for w_obj in (wheel_front, wheel_back):
         if w_obj is None:
             continue
-        # Center wheel pivot on its axle (average X and Z, Y=0) so Three.js can rotate around local Y/Z cleanly!
         xs = [v.co.x for v in w_obj.data.vertices]
         zs = [v.co.z for v in w_obj.data.vertices]
         wx = (min(xs) + max(xs)) * 0.5
@@ -423,18 +415,11 @@ def process_car(cfg):
             remap_quaternius_materials(w_obj, cfg, mats, is_wheel=True)
         simplify_mesh(w_obj, cfg["wheel_ratio"])
 
-    # Add twin rocket thrusters to the rear of the car and join into body for minimal draw calls
     b_xs = [v.co.x for v in body.data.vertices]
     b_zs = [v.co.z for v in body.data.vertices]
-    rear_x = min(b_xs)
-    thruster_z = min(b_zs) + (max(b_zs) - min(b_zs)) * 0.36
-    thrusters = add_rocket_thrusters(rear_x, thruster_z, mats)
+    thrusters = add_rocket_thrusters(min(b_xs), min(b_zs) + (max(b_zs) - min(b_zs)) * 0.36, mats)
     body = join_group([body] + thrusters, "car_body")
-
-    # Strip UV layers (not needed with pure PBR materials — cuts GLB vertex buffer size by ~30%!)
-    for obj in [o for o in bpy.data.objects if o.type == "MESH"]:
-        while len(obj.data.uv_layers) > 0:
-            obj.data.uv_layers.remove(obj.data.uv_layers[0])
+    generate_wrap_uvs(body)
 
     final_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     tris_after = count_tris(final_meshes)
@@ -445,18 +430,18 @@ def process_car(cfg):
         export_format="GLB",
         export_apply=True,
         export_materials="EXPORT",
-        export_texcoords=False,
+        export_texcoords=True,
         export_normals=True,
         export_yup=True,
     )
     bytes_after = os.path.getsize(out_path)
     reduction_pct = round((1.0 - tris_after / max(1, tris_before)) * 100.0, 1)
-    print(f"EXPORTED {cfg['id']}.glb | tris: {tris_before} -> {tris_after} (-{reduction_pct}%) | size: {bytes_before//1024}KB -> {bytes_after//1024}KB")
+    print(f"EXPORTED {cfg['id']}.glb | tris: {tris_before} -> {tris_after} (-{reduction_pct}%) | size: {bytes_after//1024}KB")
 
     return {
         "id": cfg["id"],
         "name": cfg["name"],
-        "file": f"/models/{cfg['id']}.glb",
+        "file": f"models/{cfg['id']}.glb",
         "source": cfg["source"],
         "license": "CC0 1.0 Universal",
         "trisBefore": tris_before,
@@ -467,37 +452,341 @@ def process_car(cfg):
     }
 
 
-def build_rocket_ball():
-    """Creates an ultra-crisp, low-poly futuristic Rocket Arena soccer ball GLB."""
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    panel_light = make_pbr_mat("BallPanel_Light", (0.86, 0.90, 0.96), metallic=0.55, roughness=0.25)
-    panel_dark = make_pbr_mat("BallPanel_Dark", (0.14, 0.17, 0.24), metallic=0.70, roughness=0.30)
-    seam_glow = make_pbr_mat("BallGlow", (0.30, 0.88, 1.0), metallic=0.1, roughness=0.1, emission=(0.30, 0.88, 1.0), emission_strength=3.5)
+def build_monster_wheel(name, x_pos, radius, width, mats):
+    """Builds a chunky monster-truck axle pair with oversized knobby tread & glowing rims."""
+    parts = []
+    for side in (-1, 1):
+        y_off = side * 0.68
+        # Tire cylinder
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=14, radius=radius, depth=width,
+            location=(0, y_off, 0), rotation=(math.pi / 2.0, 0, 0)
+        )
+        tire = bpy.context.active_object
+        tire.data.materials.append(mats["tire"])
+        bpy.ops.object.shade_flat()
+        parts.append(tire)
 
-    # Inner glowing core icosphere (subdivisions=2 -> 80 tris)
+        # Chunky tire treads (7 lugs around circumference)
+        for k in range(7):
+            ang = (k / 7.0) * math.pi * 2.0
+            bpy.ops.mesh.primitive_cube_add(
+                size=1.0,
+                location=(math.cos(ang) * radius * 0.96, y_off, math.sin(ang) * radius * 0.96),
+                rotation=(0, -ang, 0),
+            )
+            lug = bpy.context.active_object
+            lug.scale = (0.09, width * 0.85, 0.13)
+            bpy.ops.object.transform_apply(scale=True)
+            lug.data.materials.append(mats["tire"])
+            bpy.ops.object.shade_flat()
+            parts.append(lug)
+
+        # Deep-dish metallic rim
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=10, radius=radius * 0.56, depth=width + 0.04,
+            location=(0, y_off, 0), rotation=(math.pi / 2.0, 0, 0)
+        )
+        rim = bpy.context.active_object
+        rim.data.materials.append(mats["rim"])
+        bpy.ops.object.shade_flat()
+        parts.append(rim)
+
+    # Heavy solid steel axle bar
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=8, radius=0.08, depth=1.32,
+        location=(0, 0, 0), rotation=(math.pi / 2.0, 0, 0)
+    )
+    axle = bpy.context.active_object
+    axle.data.materials.append(mats["dark"])
+    bpy.ops.object.shade_flat()
+    parts.append(axle)
+
+    w = join_group(parts, name)
+    w.location = (x_pos, 0.0, radius)
+    return w
+
+
+def build_mega_hummer():
+    """
+    Monster-Truck Hummer built from CC0 Kenney SUV body lifted on massive knobby monster tires,
+    suspension lift struts, chrome front bull-bar, roof floodlight bar, and quad rocket thrusters!
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    src_path = os.path.join(RAW_DIR, "kenney", "suv-luxury.glb")
+    bpy.ops.import_scene.gltf(filepath=src_path)
+
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    tris_before = count_tris(meshes)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in meshes:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+
+    # Remove stock small wheels — we're installing MONSTER tires!
+    body_objs = []
+    for obj in list(bpy.data.objects):
+        if obj.type != "MESH" or "wheel" in obj.name.lower():
+            bpy.data.objects.remove(obj, do_unlink=True)
+        else:
+            body_objs.append(obj)
+
+    rot_z = Matrix.Rotation(math.pi / 2.0, 4, "Z")
+    for obj in body_objs:
+        obj.matrix_world = rot_z @ obj.matrix_world
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in body_objs:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = body_objs[0]
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    mats = create_standard_materials()
+    body = join_group(body_objs, "car_body")
+    classify_kenney_faces(body, mats)
+    simplify_mesh(body, 0.62)
+
+    # Normalize & stretch into beefy wide Hummer proportions, lifted high above monster wheels!
+    pts = [Vector(c) for c in body.bound_box]
+    min_x, max_x = min(p.x for p in pts), max(p.x for p in pts)
+    min_y, max_y = min(p.y for p in pts), max(p.y for p in pts)
+    min_z = min(p.z for p in pts)
+    sf = 2.48 / (max_x - min_x)
+    cx, cy = (min_x + max_x) * 0.5, (min_y + max_y) * 0.5
+    lift_z = 0.44
+    for v in body.data.vertices:
+        v.co.x = (v.co.x - cx) * sf
+        v.co.y = (v.co.y - cy) * sf * 1.14  # extra wide Hummer stance!
+        v.co.z = (v.co.z - min_z) * sf * 0.92 + lift_z
+    body.data.update()
+
+    extras = [body]
+    # Suspension lift chassis frame & angled shock struts
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0.42))
+    frame = bpy.context.active_object
+    frame.scale = (1.9, 0.85, 0.16)
+    bpy.ops.object.transform_apply(scale=True)
+    frame.data.materials.append(mats["dark"])
+    extras.append(frame)
+
+    # Chrome Front Bull-Bar
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(1.28, 0, 0.66))
+    bull = bpy.context.active_object
+    bull.scale = (0.14, 1.32, 0.34)
+    bpy.ops.object.transform_apply(scale=True)
+    bull.data.materials.append(mats["accent"])
+    extras.append(bull)
+
+    # Roof Off-Road LED Light Bar!
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.28, 0, 1.36))
+    lbar = bpy.context.active_object
+    lbar.scale = (0.14, 1.05, 0.12)
+    bpy.ops.object.transform_apply(scale=True)
+    lbar.data.materials.append(mats["headlight"])
+    extras.append(lbar)
+
+    # Quad Mega Rocket Thrusters
+    extras.extend(add_rocket_thrusters(-1.22, 0.68, mats, y_offsets=(-0.38, -0.14, 0.14, 0.38), scale=1.05))
+
+    body = join_group(extras, "car_body")
+    generate_wrap_uvs(body)
+
+    # Massive Monster-Truck Wheels (radius 0.43m, touching Z=0!)
+    build_monster_wheel("wheel_front", 0.78, 0.43, 0.42, mats)
+    build_monster_wheel("wheel_back", -0.78, 0.43, 0.42, mats)
+
+    final_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    tris_after = count_tris(final_meshes)
+    out_path = os.path.join(OUT_DIR, "mega-hummer.glb")
+    bpy.ops.export_scene.gltf(
+        filepath=out_path, export_format="GLB", export_apply=True,
+        export_materials="EXPORT", export_texcoords=True, export_normals=True, export_yup=True
+    )
+    bytes_after = os.path.getsize(out_path)
+    print(f"EXPORTED mega-hummer.glb | tris: {tris_after} | size: {bytes_after//1024}KB")
+    return {
+        "id": "mega-hummer",
+        "name": "Mega Hummer",
+        "file": "models/mega-hummer.glb",
+        "source": "CC0 Kenney SUV + Blender Monster Truck Lift",
+        "license": "CC0 1.0 Universal",
+        "trisBefore": tris_before,
+        "trisAfter": tris_after,
+        "reductionPct": round((1.0 - tris_after / max(1, tris_before)) * 100.0, 1),
+        "bytesBefore": os.path.getsize(src_path),
+        "bytesAfter": bytes_after,
+    }
+
+
+def build_hex_crawler():
+    """
+    6-Legged Sci-Fi Spider/Crawler Battle-Bot (`hex-crawler.glb`)!
+    Features armored faceted carapace (UV-mapped for 67LORD wraps!), glowing battle visor,
+    twin rear jetpack thrusters, and 6 articulated mechanical legs split into alternating
+    tripod gait meshes (`legs_a`, `legs_b`) so Three.js animates a lively scurrying walk!
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mats = create_standard_materials()
+    body_parts = []
+
+    # Armored Hexagonal Main Carapace (elevated at Z=0.52..1.05)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1.08, depth=0.46, location=(0.0, 0.0, 0.68))
+    hull = bpy.context.active_object
+    hull.scale = (1.12, 0.72, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    hull.data.materials.append(mats["primary"])
+    bpy.ops.object.shade_flat()
+    body_parts.append(hull)
+
+    # Upper Cockpit Dome
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.64, location=(0.14, 0.0, 0.92))
+    dome = bpy.context.active_object
+    dome.scale = (1.25, 0.82, 0.56)
+    bpy.ops.object.transform_apply(scale=True)
+    dome.data.materials.append(mats["primary"])
+    bpy.ops.object.shade_flat()
+    body_parts.append(dome)
+
+    # Glowing Front Battle Visor
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.94, 0.0, 0.78))
+    visor = bpy.context.active_object
+    visor.scale = (0.32, 0.88, 0.22)
+    bpy.ops.object.transform_apply(scale=True)
+    visor.data.materials.append(mats["headlight"])
+    bpy.ops.object.shade_flat()
+    body_parts.append(visor)
+
+    # Underbelly Chassis Core
+    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.72, depth=0.22, location=(0, 0, 0.44))
+    belly = bpy.context.active_object
+    belly.scale = (1.1, 0.75, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    belly.data.materials.append(mats["dark"])
+    bpy.ops.object.shade_flat()
+    body_parts.append(belly)
+
+    # Twin Angled Rocket Jetpack Thrusters on rear
+    body_parts.extend(add_rocket_thrusters(-1.14, 0.68, mats, y_offsets=(-0.28, 0.28), scale=1.18))
+
+    car_body = join_group(body_parts, "car_body")
+    generate_wrap_uvs(car_body)
+
+    # Build 6 Articulated Spider-Mech Legs split into Tripod A & Tripod B for alternating walk gait!
+    # Tripod A: Front-Left, Mid-Right, Rear-Left
+    # Tripod B: Front-Right, Mid-Left, Rear-Right
+    leg_specs = [
+        # (x_hip, side_y, group)
+        (0.68, 1, "a"), (0.0, -1, "a"), (-0.68, 1, "a"),
+        (0.68, -1, "b"), (0.0, 1, "b"), (-0.68, -1, "b"),
+    ]
+    groups = {"a": [], "b": []}
+
+    for lx, side, grp in leg_specs:
+        # Hip glowing joint
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.13, location=(lx, side * 0.62, 0.56))
+        hip = bpy.context.active_object
+        hip.data.materials.append(mats["thruster"])
+        bpy.ops.object.shade_flat()
+        groups[grp].append(hip)
+
+        # Upper femur angling outward & slightly up to knee
+        knee = Vector((lx * 1.15, side * 0.96, 0.72))
+        hip_v = Vector((lx, side * 0.62, 0.56))
+        foot = Vector((lx * 1.25, side * 1.02, 0.04))
+
+        def add_limb(p0, p1, r0, r1, mat):
+            mid = (p0 + p1) * 0.5
+            vec = p1 - p0
+            length = vec.length
+            bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=r0, radius2=r1, depth=length, location=mid)
+            seg = bpy.context.active_object
+            seg.rotation_mode = "QUATERNION"
+            seg.rotation_quaternion = vec.normalized().to_track_quat("Z", "Y")
+            bpy.ops.object.transform_apply(rotation=True)
+            seg.data.materials.append(mat)
+            bpy.ops.object.shade_flat()
+            return seg
+
+        groups[grp].append(add_limb(hip_v, knee, 0.09, 0.075, mats["accent"]))
+        # Glowing knee joint
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.10, location=knee)
+        kj = bpy.context.active_object
+        kj.data.materials.append(mats["thruster"])
+        bpy.ops.object.shade_flat()
+        groups[grp].append(kj)
+
+        # Lower tibia tapering down to foot claw touching Z=0!
+        groups[grp].append(add_limb(knee, foot, 0.08, 0.045, mats["dark"]))
+
+        # Foot claw pad flush at Z=0
+        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.09, depth=0.08, location=(foot.x, foot.y, 0.04))
+        pad = bpy.context.active_object
+        pad.data.materials.append(mats["rim"])
+        bpy.ops.object.shade_flat()
+        groups[grp].append(pad)
+
+    legs_a = join_group(groups["a"], "legs_a")
+    legs_b = join_group(groups["b"], "legs_b")
+    # Apply world transforms first, then set pivot cleanly at body hip height (0, 0, 0.56) so feet sit at Z=0!
+    for l_obj in (legs_a, legs_b):
+        bpy.ops.object.select_all(action="DESELECT")
+        l_obj.select_set(True)
+        bpy.context.view_layer.objects.active = l_obj
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        for v in l_obj.data.vertices:
+            v.co.z -= 0.56
+        l_obj.data.update()
+        l_obj.location = (0.0, 0.0, 0.56)
+
+    final_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    tris_after = count_tris(final_meshes)
+    out_path = os.path.join(OUT_DIR, "hex-crawler.glb")
+    bpy.ops.export_scene.gltf(
+        filepath=out_path, export_format="GLB", export_apply=True,
+        export_materials="EXPORT", export_texcoords=True, export_normals=True, export_yup=True
+    )
+    bytes_after = os.path.getsize(out_path)
+    print(f"EXPORTED hex-crawler.glb | tris: {tris_after} | size: {bytes_after//1024}KB")
+    return {
+        "id": "hex-crawler",
+        "name": "Hex Crawler",
+        "file": "models/hex-crawler.glb",
+        "source": "Custom Blender 6-Legged Mech Walker (CC0)",
+        "license": "CC0 1.0 Universal",
+        "trisBefore": tris_after,
+        "trisAfter": tris_after,
+        "reductionPct": 0.0,
+        "bytesBefore": bytes_after,
+        "bytesAfter": bytes_after,
+    }
+
+
+def build_rocket_ball():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    panel_light = make_pbr_mat("BallPanel_Light", (0.90, 0.94, 0.99), metallic=0.55, roughness=0.22)
+    panel_dark = make_pbr_mat("BallPanel_Dark", (0.14, 0.17, 0.26), metallic=0.72, roughness=0.26)
+    seam_glow = make_pbr_mat("BallGlow", (0.30, 0.88, 1.0), metallic=0.1, roughness=0.1, emission=(0.30, 0.88, 1.0), emission_strength=3.8)
+
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.94, location=(0, 0, 0))
     core = bpy.context.active_object
     core.name = "ball_core"
     core.data.materials.append(seam_glow)
     bpy.ops.object.shade_flat()
 
-    # Outer faceted soccer shell (subdivisions=2 icosphere with inset extruded armor plates)
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=1.0, location=(0, 0, 0))
     shell = bpy.context.active_object
     shell.name = "ball_shell"
-    shell.data.materials.append(panel_light)  # 0
-    shell.data.materials.append(panel_dark)   # 1
+    shell.data.materials.append(panel_light)
+    shell.data.materials.append(panel_dark)
 
     bm = bmesh.new()
     bm.from_mesh(shell.data)
     bm.faces.ensure_lookup_table()
-    # Inset each face slightly and delete the thin border strip so glowing core shines through seams!
     res = bmesh.ops.inset_individual(bm, faces=list(bm.faces), thickness=0.045, depth=0.015)
-    # Delete the generated border rim faces
     bmesh.ops.delete(bm, geom=res["faces"], context="FACES")
     bm.faces.ensure_lookup_table()
     for i, f in enumerate(bm.faces):
-        # Alternate dark/light soccer-like pattern using spatial harmonics
         c = f.calc_center_median()
         val = math.sin(c.x * 4.2) * math.cos(c.y * 4.2) * math.sin(c.z * 4.2)
         f.material_index = 1 if (val > 0.08 or i % 5 == 0) else 0
@@ -507,24 +796,21 @@ def build_rocket_ball():
 
     out_path = os.path.join(OUT_DIR, "ball.glb")
     bpy.ops.export_scene.gltf(
-        filepath=out_path,
-        export_format="GLB",
-        export_apply=True,
-        export_materials="EXPORT",
-        export_texcoords=False,
-        export_normals=True,
-        export_yup=True,
+        filepath=out_path, export_format="GLB", export_apply=True,
+        export_materials="EXPORT", export_texcoords=False, export_normals=True, export_yup=True
     )
     tris = count_tris([core, shell])
     size = os.path.getsize(out_path)
     print(f"EXPORTED ball.glb | tris: {tris} | size: {size//1024}KB")
-    return {"file": "/models/ball.glb", "tris": tris, "bytes": size}
+    return {"file": "models/ball.glb", "tris": tris, "bytes": size}
 
 
 def main():
-    report = {"pipeline": "Blender 5.3.1 Headless CC0 Simplifier", "cars": [], "props": {}}
+    report = {"pipeline": "Blender 5.3.1 Headless CC0 + Custom Fleet Pipeline", "cars": [], "props": {}}
     for cfg in CARS:
         report["cars"].append(process_car(cfg))
+    report["cars"].append(build_mega_hummer())
+    report["cars"].append(build_hex_crawler())
     report["props"]["ball"] = build_rocket_ball()
 
     manifest_path = os.path.join(OUT_DIR, "manifest.json")

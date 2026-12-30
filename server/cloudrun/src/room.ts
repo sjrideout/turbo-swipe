@@ -65,7 +65,7 @@ export class GameRoomController {
     this.mode = opts?.mode ?? '1v1';
     this.isPublic = opts?.isPublic ?? true;
     this.fillBots = opts?.fillBots ?? true;
-    this.botDifficulty = opts?.botDifficulty ?? 'pro';
+    this.botDifficulty = opts?.botDifficulty ?? 'chill';
     this.onSummaryChange = opts?.onSummaryChange;
     this.state = createInitialMatchState(this.mode);
     this.state.phase = 'lobby';
@@ -306,18 +306,19 @@ export class GameRoomController {
       cars.push(createCar(p.id, p.info.name, 'orange', i, false, p.info.cosmetics));
     }
 
-    const botModels = ['octane-sedan', 'hyper-viper', 'turbo-hatch', 'interceptor'];
+    const botModels = ['mega-hummer', 'hex-crawler', 'hyper-viper', 'octane-sedan'];
+    const botNames = ['LAVATRICE', 'NEW FRIDGE', 'REBEL BROCCOLI', 'SELF-CHECKOUT'];
     if (this.fillBots || orangeHumans.length === 0 || blueHumans.length === 0) {
       let bIdx = blueHumans.length;
       while (bIdx < perTeam) {
-        const cos = createDefaultCosmetics('blue', botModels[bIdx % botModels.length]);
-        cars.push(createCar(`bot-blue-${bIdx}`, `CYBER-B${bIdx + 1}`, 'blue', bIdx, true, cos, this.botDifficulty));
+        const cos = createDefaultCosmetics('blue', botModels[bIdx % botModels.length], 'lavatrice');
+        cars.push(createCar(`bot-blue-${bIdx}`, botNames[bIdx % botNames.length], 'blue', bIdx, true, cos, this.botDifficulty));
         bIdx++;
       }
       let oIdx = orangeHumans.length;
       while (oIdx < perTeam) {
-        const cos = createDefaultCosmetics('orange', botModels[(oIdx + 1) % botModels.length]);
-        cars.push(createCar(`bot-orange-${oIdx}`, `BLAZE-O${oIdx + 1}`, 'orange', oIdx, true, cos, this.botDifficulty));
+        const cos = createDefaultCosmetics('orange', botModels[(oIdx + 1) % botModels.length], 'fridge-war');
+        cars.push(createCar(`bot-orange-${oIdx}`, botNames[(oIdx + 1) % botNames.length], 'orange', oIdx, true, cos, this.botDifficulty));
         oIdx++;
       }
     }

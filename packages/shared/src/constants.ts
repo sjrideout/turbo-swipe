@@ -9,20 +9,20 @@ export const ARENA = {
 } as const;
 
 export const PHYSICS = {
-  FIXED_DT: 1 / 120,     // 120Hz physics tick for iPhone 17 ProMotion smoothness
-  CAR_GRAVITY: -25.0,
-  BALL_GRAVITY: -18.5,
+  FIXED_DT: 1 / 120,
+  CAR_GRAVITY: -23.5,
+  BALL_GRAVITY: -18.2,
 
-  CAR_HALF_LEN: 1.22,    // 2.44m long (matches Blender normalized GLBs!)
-  CAR_HALF_H: 0.56,      // visual body half-height
-  CAR_GROUND_R: 0.52,    // exact tire-contact center-to-ground distance (wheels sit flush at Y=0!)
-  CAR_RADIUS: 1.05,      // effective sphere/capsule ball-hit collision radius
+  CAR_HALF_LEN: 1.22,
+  CAR_HALF_H: 0.56,
+  CAR_GROUND_R: 0.52,
+  CAR_RADIUS: 1.05,
 
   GROUND_ACCEL: 38.0,
   GROUND_BRAKE: 56.0,
   GROUND_MAX_SPEED: 18.5,
   SUPERSONIC_SPEED: 23.0,
-  MAX_SPEED: 29.5,
+  MAX_SPEED: 30.0,
   GROUND_DRAG: 0.988,
   AIR_DRAG: 0.997,
 
@@ -35,25 +35,29 @@ export const PHYSICS = {
   DOUBLE_JUMP_UP: 11.4,
   FLIP_DURATION: 0.40,
 
-  BOOST_ACCEL: 36.5,
-  BOOST_DRAIN: 46.0,     // per second
-  BOOST_GROUND_REGEN: 58.0, // Sideswipe fast ground boost recharge!
+  // Boost launches you into the air and sustains aerial flight!
+  BOOST_ACCEL: 44.5,
+  BOOST_LIFTOFF_IMPULSE: 8.8,
+  BOOST_DRAIN: 42.0,
+  BOOST_GROUND_REGEN: 62.0,
   BOOST_FLIP_RESET_BONUS: 35.0,
 
-  AIR_TURN_RATE: 11.5,   // snappy 1-stick aerial pointing
+  AIR_TURN_RATE: 12.2,
 
   BALL_RADIUS: 1.48,
   BALL_RESTITUTION: 0.78,
   BALL_MAX_SPEED: 42.0,
   BALL_DRAG: 0.9985,
 
-  MATCH_DURATION: 120,   // 2-minute authentic Sideswipe matches
+  MATCH_DURATION: 120,
   COUNTDOWN_TIME: 3.0,
   GOAL_CELEBRATION_TIME: 2.8,
 } as const;
 
 export const CAR_CATALOG = [
   { id: 'apex-gt', name: 'Apex GT', badge: 'SUPER', desc: 'Balanced aero supercar' },
+  { id: 'mega-hummer', name: 'Mega Hummer', badge: 'MONSTER', desc: 'Lifted monster truck crusher' },
+  { id: 'hex-crawler', name: 'Hex Crawler', badge: 'WALKER', desc: '6-legged spider mech bot' },
   { id: 'hyper-viper', name: 'Hyper Viper', badge: 'SPEED', desc: 'Low-slung track weapon' },
   { id: 'octane-sedan', name: 'Octane RS', badge: 'CLASSIC', desc: 'All-around aerial legend' },
   { id: 'turbo-hatch', name: 'Turbo Hatch', badge: 'AGILE', desc: 'Compact flip-reset beast' },
@@ -61,32 +65,50 @@ export const CAR_CATALOG = [
   { id: 'titan-suv', name: 'Titan SUV', badge: 'TANK', desc: 'Big hitbox defensive wall' },
 ] as const;
 
+export const WRAP_CATALOG = [
+  { id: '67lord', name: '67LORD Pro', sponsor: '67LORD RACING • #67' },
+  { id: 'lavatrice', name: 'Lavatrice Spin', sponsor: 'LAVATRICE WASH CO.' },
+  { id: 'fridge-war', name: 'Fridge War', sponsor: 'FRIDGE CIVIL WAR S2' },
+  { id: 'banana-thief', name: 'Self-Checkout', sponsor: '1 BANANA SECURITY' },
+  { id: 'cyber-67', name: 'Cyber 67', sponsor: 'PLANET DUMB TURBO' },
+  { id: 'clean', name: 'Clean Gloss', sponsor: 'No Decals' },
+] as const;
+
 export const PAINT_SWATCHES = [
-  { name: 'Cyber Cyan', hex: '#00d4ff' },
+  { name: 'Cyber Cyan', hex: '#00e5ff' },
+  { name: 'Vapor Magenta', hex: '#ff2a9d' },
+  { name: 'Acid Lime', hex: '#39ff14' },
   { name: 'Solar Blaze', hex: '#ff6a00' },
-  { name: 'Hyper Lime', hex: '#39ff14' },
-  { name: 'Plasma Pink', hex: '#ff2a85' },
-  { name: 'Royal Violet', hex: '#8b5cf6' },
-  { name: 'Gold Chrome', hex: '#ffd000' },
-  { name: 'Crimson Fury', hex: '#ef4444' },
-  { name: 'Arctic White', hex: '#f1f5f9' },
-  { name: 'Stealth Carbon', hex: '#262b38' },
+  { name: 'Ultraviolet', hex: '#9333ea' },
+  { name: 'Molten Gold', hex: '#ffd000' },
+  { name: 'Crimson Fury', hex: '#ff2442' },
+  { name: 'Pearl Chrome', hex: '#f1f5f9' },
+  { name: 'Obsidian', hex: '#1e2433' },
 ] as const;
 
 export const BOOST_SWATCHES = [
-  { name: 'Ion Blue', hex: '#38bdf8' },
+  { name: 'Ion Cyan', hex: '#00f0ff' },
+  { name: 'Hot Plasma', hex: '#ff2a9d' },
   { name: 'Solar Flare', hex: '#ff7b00' },
-  { name: 'Neon Plasma', hex: '#e879f9' },
-  { name: 'Emerald Flame', hex: '#22c55e' },
-  { name: 'Golden Nitro', hex: '#facc15' },
-  { name: 'Crimson Jet', hex: '#ff2244' },
+  { name: 'Toxic Lime', hex: '#39ff14' },
+  { name: 'Golden Nitro', hex: '#ffe100' },
+  { name: 'Violet Hyper', hex: '#c084fc' },
+] as const;
+
+export const BOT_NAMES_67LORD = [
+  'LAVATRICE',
+  'NEW FRIDGE',
+  'REBEL BROCCOLI',
+  'SELF-CHECKOUT',
+  'GRANDPA 13HR',
+  'MOON QUIT',
 ] as const;
 
 export const QUICK_CHATS = [
   'Nice Shot!',
   'What a Save!',
-  'Calculated.',
-  'Close One!',
+  '67LORD!',
+  'Spin Cycle!',
+  'One Banana?!',
   'GG!',
-  'Need Boost!',
 ] as const;

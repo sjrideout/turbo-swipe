@@ -196,7 +196,7 @@ export class GameRoom {
   private mode: '1v1' | '2v2' = '1v1';
   private isPublic = true;
   private fillBots = true;
-  private botDifficulty: BotDifficulty = 'pro';
+  private botDifficulty: BotDifficulty = 'chill';
   private state: MatchState = createInitialMatchState('1v1');
   private players = new Map<string, CfPlayer>();
   private loopTimer: ReturnType<typeof setInterval> | null = null;
@@ -397,13 +397,14 @@ export class GameRoom {
     blueHumans.forEach((p, i) => cars.push(createCar(p.id, p.info.name, 'blue', i, false, p.info.cosmetics)));
     orangeHumans.forEach((p, i) => cars.push(createCar(p.id, p.info.name, 'orange', i, false, p.info.cosmetics)));
 
-    const botModels = ['octane-sedan', 'hyper-viper', 'turbo-hatch', 'interceptor'];
+    const botModels = ['mega-hummer', 'hex-crawler', 'hyper-viper', 'octane-sedan'];
+    const botNames = ['LAVATRICE', 'NEW FRIDGE', 'REBEL BROCCOLI', 'SELF-CHECKOUT'];
     if (this.fillBots || blueHumans.length === 0 || orangeHumans.length === 0) {
       for (let i = blueHumans.length; i < perTeam; i++) {
-        cars.push(createCar(`bot-b-${i}`, `CYBER-B${i + 1}`, 'blue', i, true, createDefaultCosmetics('blue', botModels[i % 4]), this.botDifficulty));
+        cars.push(createCar(`bot-b-${i}`, botNames[i % 4], 'blue', i, true, createDefaultCosmetics('blue', botModels[i % 4], 'lavatrice'), this.botDifficulty));
       }
       for (let i = orangeHumans.length; i < perTeam; i++) {
-        cars.push(createCar(`bot-o-${i}`, `BLAZE-O${i + 1}`, 'orange', i, true, createDefaultCosmetics('orange', botModels[(i + 1) % 4]), this.botDifficulty));
+        cars.push(createCar(`bot-o-${i}`, botNames[(i + 1) % 4], 'orange', i, true, createDefaultCosmetics('orange', botModels[(i + 1) % 4], 'fridge-war'), this.botDifficulty));
       }
     }
 

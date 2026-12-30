@@ -1,6 +1,7 @@
 import './styles.css';
 import {
   BOOST_SWATCHES,
+  BOT_NAMES_67LORD,
   BotDifficulty,
   CAR_CATALOG,
   CarCosmetics,
@@ -12,6 +13,7 @@ import {
   PlayerInput,
   QUICK_CHATS,
   RoomSummary,
+  WRAP_CATALOG,
   computeBotInput,
   createCar,
   createDefaultCosmetics,
@@ -25,12 +27,12 @@ import { NetClient } from './game/NetClient';
 import { SoundEngine } from './audio/SoundEngine';
 import { initOfflinePwa } from './offline';
 
-interface AssetManifestCar {
-  id: string;
-  name: string;
-  trisAfter: number;
-  reductionPct: number;
-}
+const DIFF_LABELS: Record<BotDifficulty, string> = {
+  chill: 'Chill Bot',
+  rookie: 'Rookie Bot',
+  pro: 'Pro Bot',
+  allstar: 'All-Star Bot',
+};
 
 class TurboSwipeApp {
   private renderer: Renderer3D;
@@ -40,9 +42,8 @@ class TurboSwipeApp {
 
   // Player profile & garage cosmetics (persisted in localStorage)
   private playerName = localStorage.getItem('ts_name') || 'ACE PILOT';
-  private botDifficulty: BotDifficulty = (localStorage.getItem('ts_diff') as BotDifficulty) || 'pro';
+  private botDifficulty: BotDifficulty = (localStorage.getItem('ts_diff_v2') as BotDifficulty) || 'chill';
   private cosmetics: CarCosmetics = this.loadCosmetics();
-  private manifestMap = new Map<string, AssetManifestCar>();
 
   // Runtime state
   private appMode: 'home' | 'local' | 'online' = 'home';
@@ -50,8 +51,6 @@ class TurboSwipeApp {
   private localPlayerId: string | null = 'local-p1';
   private accumulator = 0;
   private lastFrameMs = performance.now();
-  private fpsSamples = 0;
-  private fpsLastCheck = performance.now();
   private bannerTimeout: ReturnType<typeof setTimeout> | null = null;
   private onlineInputTimer = 0;
   private onlineLobbyPlayers: LobbyPlayerInfo[] = [];
@@ -71,7 +70,6 @@ class TurboSwipeApp {
   private boostFillEl = document.getElementById('boost-bar-fill')!;
   private boostValEl = document.getElementById('boost-value')!;
   private flipPillEl = document.getElementById('flip-pill')!;
-  private fpsEl = document.getElementById('hud-fps')!;
   private pingEl = document.getElementById('hud-ping')!;
   private centerBanner = document.getElementById('center-banner')!;
   private bannerKicker = document.getElementById('banner-kicker')!;
@@ -124,13 +122,9 @@ class TurboSwipeApp {
           this.enterOnlineMatch(state);
         }
         this.matchState = state;
-        if (events.length > 0) {
-          this.handleGameEvents(events);
-        }
+        if (events.length > 0) this.handleGameEvents(events);
       },
-      onQuickChat: (msg) => {
-        this.pushChatToast(msg.playerName, msg.text, msg.team);
-      },
+      onQuickChat: (msg) => this.pushChatToast(msg.playerName, msg.text, msg.team),
       onPing: (ms) => {
         this.pingEl.hidden = false;
         this.pingEl.textContent = `${ms} ms`;
@@ -138,7 +132,7 @@ class TurboSwipeApp {
       onDisconnect: () => {
         if (this.appMode === 'online') {
           this.returnToHome();
-          this.showBanner('DISCONNECTED', 'LOST SERVER LINK', 'Returning to main menu', 2200);
+          this.showBanner('DISCONNECTED', 'LOST CONNECTION', 'Returning to main menu', 2200);
         }
         this.showLobbyBrowserView();
       },
@@ -147,8 +141,9 @@ class TurboSwipeApp {
     this.initDialogLightDismissFallback();
     this.bindUi();
     this.renderGarageUi();
+    this.syncDifficultyUi();
+    this.updateHomeCarCaption();
     this.renderQuickChats();
-    this.loadAssetManifest();
     this.renderer.setMode('showcase', this.cosmetics);
     this.updateOrientationHint();
     window.addEventListener('resize', () => this.updateOrientationHint());
@@ -160,11 +155,15 @@ class TurboSwipeApp {
   private loadCosmetics(): CarCosmetics {
     try {
       const raw = localStorage.getItem('ts_cosmetics');
-      if (raw) return JSON.parse(raw) as CarCosmetics;
+      if (raw) {
+        const parsed = JSON.parse(raw) as CarCosmetics;
+        if (!parsed.wrapId) parsed.wrapId = '67lord';
+        return parsed;
+      }
     } catch {
       // ignore
     }
-    return createDefaultCosmetics('blue', 'apex-gt');
+    return createDefaultCosmetics('blue', 'apex-gt', '67lord');
   }
 
   private saveCosmetics(): void {
@@ -173,34 +172,31 @@ class TurboSwipeApp {
     this.updateHomeCarCaption();
   }
 
-  private async loadAssetManifest(): Promise<void> {
-    try {
-      const res = await fetch('models/manifest.json');
-      if (!res.ok) return;
-      const data = (await res.json()) as { cars?: AssetManifestCar[] };
-      for (const c of data.cars ?? []) {
-        this.manifestMap.set(c.id, c);
-      }
-      this.updateHomeCarCaption();
-      this.renderGarageUi();
-    } catch {
-      // optional
+  private setDifficulty(diff: BotDifficulty): void {
+    this.botDifficulty = diff;
+    localStorage.setItem('ts_diff_v2', diff);
+    this.syncDifficultyUi();
+  }
+
+  private syncDifficultyUi(): void {
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-home-diff]')) {
+      btn.classList.toggle('active', btn.dataset.homeDiff === this.botDifficulty);
     }
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-diff]')) {
+      btn.classList.toggle('active', btn.dataset.diff === this.botDifficulty);
+    }
+    const sub = document.getElementById('play-1v1-sub');
+    if (sub) sub.textContent = `2:00 • ${DIFF_LABELS[this.botDifficulty]}`;
   }
 
   private updateHomeCarCaption(): void {
     const info = CAR_CATALOG.find((c) => c.id === this.cosmetics.modelId) ?? CAR_CATALOG[0];
-    const stats = this.manifestMap.get(info.id);
+    const wrap = WRAP_CATALOG.find((w) => w.id === (this.cosmetics.wrapId ?? '67lord')) ?? WRAP_CATALOG[0];
     document.getElementById('home-car-badge')!.textContent = info.badge;
     document.getElementById('home-car-name')!.textContent = info.name;
-    document.getElementById('home-car-tris')!.textContent = stats
-      ? `CC0 Simplified • ${stats.trisAfter.toLocaleString()} tris (-${stats.reductionPct}%)`
-      : 'CC0 Simplified • Blender Pipeline';
+    document.getElementById('home-car-desc')!.textContent = `${wrap.name} • ${info.desc}`;
   }
 
-  /**
-   * Modern Web Guidance fallback for <dialog closedby="any"> on Safari
-   */
   private initDialogLightDismissFallback(): void {
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       const outside = (e: PointerEvent, dialog: HTMLDialogElement) => {
@@ -232,6 +228,13 @@ class TurboSwipeApp {
       localStorage.setItem('ts_name', this.playerName);
     });
 
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-home-diff]')) {
+      btn.addEventListener('click', () => {
+        this.sound.unlock();
+        this.setDifficulty((btn.dataset.homeDiff as BotDifficulty) || 'chill');
+      });
+    }
+
     document.getElementById('btn-dismiss-rotate')!.addEventListener('click', () => {
       this.portraitDismissed = true;
       this.rotateBanner.hidden = true;
@@ -259,7 +262,6 @@ class TurboSwipeApp {
 
     document.getElementById('btn-open-settings')!.addEventListener('click', () => {
       this.sound.unlock();
-      document.getElementById('lyria-status-text')!.textContent = this.sound.getLyriaStatusLabel();
       this.settingsDialog.showModal();
     });
 
@@ -269,7 +271,6 @@ class TurboSwipeApp {
       void this.refreshServerStatus();
     });
 
-    // HUD buttons
     document.getElementById('btn-hud-menu')!.addEventListener('click', () => this.returnToHome());
     document.getElementById('btn-pm-menu')!.addEventListener('click', () => this.returnToHome());
 
@@ -283,9 +284,7 @@ class TurboSwipeApp {
     });
 
     document.getElementById('btn-hud-reset')!.addEventListener('click', () => {
-      if (this.appMode === 'local' && this.matchState) {
-        resetKickoff(this.matchState);
-      }
+      if (this.appMode === 'local' && this.matchState) resetKickoff(this.matchState);
     });
 
     const audioBtn = document.getElementById('btn-hud-audio')!;
@@ -298,7 +297,6 @@ class TurboSwipeApp {
       this.quickChatBar.hidden = !this.quickChatBar.hidden;
     });
 
-    // Settings controls
     const musicSlider = document.getElementById('range-music') as HTMLInputElement;
     musicSlider.addEventListener('input', () => this.sound.setMusicVolume(Number(musicSlider.value) / 100));
 
@@ -318,7 +316,7 @@ class TurboSwipeApp {
       document.getElementById('btn-air-jump-boost')!.hidden = !fastAerialToggle.checked;
     });
 
-    // Lobby dialog controls
+    // Lobby controls
     const serverInput = document.getElementById('server-url-input') as HTMLInputElement;
     serverInput.value = this.net.getServerUrl();
 
@@ -343,16 +341,14 @@ class TurboSwipeApp {
         });
         this.net.connectRoom(room.code, this.playerName, this.cosmetics, room.mode);
       } catch {
-        this.setServerStatus('Could not reach multiplayer server. Start local server or enter Cloud Run / Workers URL.', true);
+        this.setServerStatus('Server unreachable — enter a hosted server URL or play offline modes.', true);
       }
     });
 
     document.getElementById('btn-join-code')!.addEventListener('click', () => {
       const codeInput = document.getElementById('room-code-input') as HTMLInputElement;
       const code = codeInput.value.trim().toUpperCase();
-      if (code.length >= 2) {
-        this.net.connectRoom(code, this.playerName, this.cosmetics, '1v1');
-      }
+      if (code.length >= 2) this.net.connectRoom(code, this.playerName, this.cosmetics, '1v1');
     });
 
     document.getElementById('btn-leave-room')!.addEventListener('click', () => {
@@ -365,8 +361,7 @@ class TurboSwipeApp {
     document.getElementById('btn-join-orange')!.addEventListener('click', () => this.net.setTeam('orange'));
 
     document.getElementById('btn-toggle-mode')!.addEventListener('click', () => {
-      const next = this.onlineRoomMode === '1v1' ? '2v2' : '1v1';
-      this.net.setConfig({ mode: next });
+      this.net.setConfig({ mode: this.onlineRoomMode === '1v1' ? '2v2' : '1v1' });
     });
 
     document.getElementById('btn-toggle-bots')!.addEventListener('click', () => {
@@ -379,23 +374,20 @@ class TurboSwipeApp {
       document.getElementById('btn-lobby-ready')!.textContent = this.onlineReady ? '✓ READY' : 'READY UP';
     });
 
-    document.getElementById('btn-lobby-start')!.addEventListener('click', () => {
-      this.net.startMatch();
-    });
+    document.getElementById('btn-lobby-start')!.addEventListener('click', () => this.net.startMatch());
   }
 
   private renderGarageUi(): void {
     const carGrid = document.getElementById('garage-car-grid')!;
     carGrid.innerHTML = '';
     for (const car of CAR_CATALOG) {
-      const stats = this.manifestMap.get(car.id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `car-card ${this.cosmetics.modelId === car.id ? 'active' : ''}`;
       btn.innerHTML = `
         <span class="car-badge">${car.badge}</span>
         <strong>${car.name}</strong>
-        <small>${stats ? `${stats.trisAfter} tris (-${stats.reductionPct}%)` : car.desc}</small>
+        <small>${car.desc}</small>
       `;
       btn.addEventListener('click', () => {
         this.cosmetics.modelId = car.id;
@@ -403,6 +395,22 @@ class TurboSwipeApp {
         this.renderGarageUi();
       });
       carGrid.appendChild(btn);
+    }
+
+    const wrapRow = document.getElementById('garage-wrap-row')!;
+    wrapRow.innerHTML = '';
+    for (const w of WRAP_CATALOG) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `seg-btn ${(this.cosmetics.wrapId ?? '67lord') === w.id ? 'active' : ''}`;
+      btn.textContent = w.name;
+      btn.title = w.sponsor;
+      btn.addEventListener('click', () => {
+        this.cosmetics.wrapId = w.id;
+        this.saveCosmetics();
+        this.renderGarageUi();
+      });
+      wrapRow.appendChild(btn);
     }
 
     const paintRow = document.getElementById('garage-paint-row')!;
@@ -441,11 +449,7 @@ class TurboSwipeApp {
 
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-diff]')) {
       btn.classList.toggle('active', btn.dataset.diff === this.botDifficulty);
-      btn.onclick = () => {
-        this.botDifficulty = (btn.dataset.diff as BotDifficulty) || 'pro';
-        localStorage.setItem('ts_diff', this.botDifficulty);
-        this.renderGarageUi();
-      };
+      btn.onclick = () => this.setDifficulty((btn.dataset.diff as BotDifficulty) || 'chill');
     }
   }
 
@@ -458,11 +462,8 @@ class TurboSwipeApp {
       btn.textContent = phrase;
       btn.addEventListener('click', () => {
         this.quickChatBar.hidden = true;
-        if (this.appMode === 'online') {
-          this.net.sendQuickChat(phrase);
-        } else {
-          this.pushChatToast(this.playerName, phrase, 'blue');
-        }
+        if (this.appMode === 'online') this.net.sendQuickChat(phrase);
+        else this.pushChatToast(this.playerName, phrase, 'blue');
       });
       this.quickChatBar.appendChild(btn);
     }
@@ -477,11 +478,11 @@ class TurboSwipeApp {
   private async refreshServerStatus(): Promise<void> {
     const health = await this.net.checkHealth();
     if (!health.ok) {
-      this.setServerStatus('Server offline — Run `npm run dev:server` or enter a Cloud Run / Workers URL.', true);
+      this.setServerStatus('Offline — enter a live server URL above or play Solo / 2v2 / Freeplay.', true);
       document.getElementById('public-room-list')!.innerHTML = '<div class="room-item-meta">No server connected.</div>';
       return;
     }
-    this.setServerStatus(`Connected (${health.runtime || 'online'}) • ${health.rooms ?? 0} active rooms`);
+    this.setServerStatus(`Online • ${health.rooms ?? 0} active rooms`);
     try {
       const rooms = await this.net.listRooms();
       this.renderPublicRoomList(rooms);
@@ -494,7 +495,7 @@ class TurboSwipeApp {
     const container = document.getElementById('public-room-list')!;
     container.innerHTML = '';
     if (rooms.length === 0) {
-      container.innerHTML = '<div class="room-item-meta">No open public rooms yet — hit Quick Match or Create Room!</div>';
+      container.innerHTML = '<div class="room-item-meta">No open rooms yet — hit Quick Match or Create Room!</div>';
       return;
     }
     for (const r of rooms) {
@@ -523,7 +524,7 @@ class TurboSwipeApp {
       const room = await this.net.quickMatch(mode);
       this.net.connectRoom(room.code, this.playerName, this.cosmetics, room.mode);
     } catch {
-      this.setServerStatus('Server unreachable — start local server or enter Cloud Run / Workers URL.', true);
+      this.setServerStatus('Server unreachable — enter a hosted server URL.', true);
     }
   }
 
@@ -554,7 +555,7 @@ class TurboSwipeApp {
 
     document.getElementById('btn-toggle-mode')!.textContent = this.onlineRoomMode.toUpperCase();
     const botsBtn = document.getElementById('btn-toggle-bots')!;
-    botsBtn.textContent = `Bot Fill: ${this.onlineFillBots ? 'ON' : 'OFF'}`;
+    botsBtn.textContent = `Bots: ${this.onlineFillBots ? 'ON' : 'OFF'}`;
     botsBtn.classList.toggle('active', this.onlineFillBots);
   }
 
@@ -581,17 +582,49 @@ class TurboSwipeApp {
 
     if (mode === '1v1') {
       state.cars.push(
-        createCar('bot-o1', 'BLAZE AI', 'orange', 0, true, createDefaultCosmetics('orange', 'hyper-viper'), this.botDifficulty)
+        createCar(
+          'bot-o1',
+          BOT_NAMES_67LORD[0],
+          'orange',
+          0,
+          true,
+          createDefaultCosmetics('orange', 'mega-hummer', 'lavatrice'),
+          this.botDifficulty
+        )
       );
     } else if (mode === '2v2') {
       state.cars.push(
-        createCar('bot-b2', 'WINGMAN AI', 'blue', 1, true, createDefaultCosmetics('blue', 'octane-sedan'), this.botDifficulty)
+        createCar(
+          'bot-b2',
+          BOT_NAMES_67LORD[2],
+          'blue',
+          1,
+          true,
+          createDefaultCosmetics('blue', 'hex-crawler', 'cyber-67'),
+          this.botDifficulty
+        )
       );
       state.cars.push(
-        createCar('bot-o1', 'STRIKER AI', 'orange', 0, true, createDefaultCosmetics('orange', 'hyper-viper'), this.botDifficulty)
+        createCar(
+          'bot-o1',
+          BOT_NAMES_67LORD[1],
+          'orange',
+          0,
+          true,
+          createDefaultCosmetics('orange', 'mega-hummer', 'fridge-war'),
+          this.botDifficulty
+        )
       );
       state.cars.push(
-        createCar('bot-o2', 'TITAN AI', 'orange', 1, true, createDefaultCosmetics('orange', 'titan-suv'), this.botDifficulty)
+        createCar(
+          'bot-o2',
+          BOT_NAMES_67LORD[3],
+          'orange',
+          1,
+          true,
+          createDefaultCosmetics('orange', 'hyper-viper', 'banana-thief'),
+          this.botDifficulty
+        )
       );
     }
 
@@ -608,9 +641,9 @@ class TurboSwipeApp {
     this.sound.setMood('arena');
 
     if (mode !== 'freeplay') {
-      this.showBanner('KICKOFF', '3', `${mode.toUpperCase()} • ${this.botDifficulty.toUpperCase()} AI`, 950);
+      this.showBanner('KICKOFF', '3', `${mode.toUpperCase()} • ${DIFF_LABELS[this.botDifficulty].toUpperCase()}`, 950);
     } else {
-      this.showBanner('FREEPLAY', 'GO!', 'Infinite Boost • Practice Aerials & Flip Resets', 1600);
+      this.showBanner('FREEPLAY', 'GO!', 'Hold BOOST to Fly • Practice Aerials & Flip Resets', 1600);
     }
   }
 
@@ -675,7 +708,7 @@ class TurboSwipeApp {
 
     const resEl = document.getElementById('pm-result')!;
     resEl.textContent = won ? '🏆 VICTORY!' : 'DEFEAT';
-    resEl.style.color = won ? '#00d4ff' : '#ff6a00';
+    resEl.style.color = won ? '#00f0ff' : '#ff6a00';
     document.getElementById('pm-score')!.textContent = `${this.matchState.scoreBlue} — ${this.matchState.scoreOrange}`;
 
     const statsEl = document.getElementById('pm-stats')!;
@@ -726,8 +759,7 @@ class TurboSwipeApp {
 
     const myCar = this.matchState.cars.find((c) => c.id === this.localPlayerId) ?? this.matchState.cars[0];
     if (myCar) {
-      const boostPct = Math.round(myCar.boost);
-      this.boostValEl.textContent = String(boostPct);
+      this.boostValEl.textContent = String(Math.round(myCar.boost));
       this.boostFillEl.style.transform = `scaleX(${(myCar.boost / 100).toFixed(3)})`;
       this.flipPillEl.classList.toggle('ready', myCar.hasFlip);
       this.flipPillEl.textContent = myCar.hasFlip ? 'FLIP READY' : 'NO FLIP';
@@ -739,15 +771,6 @@ class TurboSwipeApp {
   private loop = (now: number): void => {
     const dt = Math.min(0.05, (now - this.lastFrameMs) / 1000);
     this.lastFrameMs = now;
-
-    // Live FPS readout
-    this.fpsSamples++;
-    if (now - this.fpsLastCheck >= 500) {
-      const fps = Math.round((this.fpsSamples * 1000) / (now - this.fpsLastCheck));
-      this.fpsEl.textContent = `${fps} FPS`;
-      this.fpsSamples = 0;
-      this.fpsLastCheck = now;
-    }
 
     if (this.appMode === 'local' && this.matchState) {
       const input = this.controls.sample();
@@ -775,7 +798,6 @@ class TurboSwipeApp {
         this.onlineInputTimer = 0;
         this.net.sendInput(input);
       }
-      // Subtle client-side dead-reckoning extrapolation between 30Hz snapshots for buttery 120Hz display
       if (this.matchState.phase === 'playing') {
         const extrapDt = Math.min(dt, 0.016);
         this.matchState.ball.x += this.matchState.ball.vx * extrapDt;

@@ -10,30 +10,30 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Turbo Swipe" />
-    <meta name="theme-color" content="#050816" />
+    <meta name="theme-color" content="#070520" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <title>TURBO SWIPE — 3D Rocket Arena</title>
+    <title>TURBO SWIPE — 67LORD Rocket Arena</title>
   </head>
   <body>
     <div id="app">
-      <!-- 3D WebGL2 Canvas -->
+      <!-- 3D Arena Canvas -->
       <canvas id="game-canvas" aria-label="Turbo Swipe 3D Arena"></canvas>
 
-      <!-- Portrait Orientation Hint (iPhone 17+ best played in Landscape) -->
+      <!-- Portrait Orientation Hint -->
       <div id="rotate-banner" class="rotate-banner" hidden>
         <div class="rotate-card">
           <div class="rotate-icon" aria-hidden="true">📱↻</div>
           <h2>Rotate to Landscape</h2>
-          <p>Turbo Swipe is tuned for widescreen iPhone 17+ ProMotion controls.</p>
+          <p>Best played in widescreen landscape.</p>
           <button type="button" id="btn-dismiss-rotate" class="btn btn-ghost">Play Portrait Anyway</button>
         </div>
       </div>
 
-      <!-- HOME / TITLE OVERLAY (with live 3D Car Turntable behind it!) -->
+      <!-- HOME / TITLE OVERLAY -->
       <section id="home-overlay" class="home-overlay">
         <header class="home-top-bar">
           <div class="brand-lockup">
-            <span class="brand-tag">120HZ PRO-MOTION • CC0 3D • LYRIA AUDIO</span>
+            <span class="brand-tag">67LORD ARENA • SEASON 1</span>
             <h1 class="brand-title">TURBO <span>SWIPE</span></h1>
           </div>
           <div class="home-top-actions">
@@ -41,14 +41,24 @@
               <label class="sr-only" for="pilot-name-input">Pilot Name</label>
               <input id="pilot-name-input" type="text" maxlength="16" value="ACE PILOT" placeholder="Pilot Name" />
             </div>
-            <button type="button" id="btn-open-settings" class="icon-btn" aria-label="Audio and Graphics Settings">⚙️</button>
+            <button type="button" id="btn-open-settings" class="icon-btn" aria-label="Game Settings">⚙️</button>
           </div>
         </header>
 
-        <div class="home-car-caption">
-          <span id="home-car-badge" class="car-badge">SUPER</span>
-          <strong id="home-car-name">Apex GT</strong>
-          <span id="home-car-tris" class="car-meta">CC0 Simplified • 1,200 tris</span>
+        <div class="home-mid-row">
+          <div class="home-car-caption">
+            <span id="home-car-badge" class="car-badge">SUPER</span>
+            <strong id="home-car-name">Apex GT</strong>
+            <span id="home-car-desc" class="car-meta">67LORD Pro Wrap</span>
+          </div>
+
+          <div class="home-diff-bar" role="group" aria-label="Bot Difficulty">
+            <span class="diff-label">BOT:</span>
+            <button type="button" class="diff-chip active" data-home-diff="chill">CHILL</button>
+            <button type="button" class="diff-chip" data-home-diff="rookie">ROOKIE</button>
+            <button type="button" class="diff-chip" data-home-diff="pro">PRO</button>
+            <button type="button" class="diff-chip" data-home-diff="allstar">ALL-STAR</button>
+          </div>
         </div>
 
         <footer class="home-bottom-bar">
@@ -56,17 +66,17 @@
             <button type="button" id="btn-play-1v1" class="play-card play-primary">
               <span class="play-kicker">SOLO ARENA</span>
               <strong>1v1 VS BOT</strong>
-              <span class="play-sub">2:00 Match • Pro AI</span>
+              <span id="play-1v1-sub" class="play-sub">2:00 • Chill Bot</span>
             </button>
             <button type="button" id="btn-play-2v2" class="play-card play-cyan">
               <span class="play-kicker">TEAM CHAOS</span>
               <strong>2v2 DOUBLES</strong>
-              <span class="play-sub">Teammate + 2 AI Rivals</span>
+              <span class="play-sub">Squad vs 67LORD Bots</span>
             </button>
             <button type="button" id="btn-play-online" class="play-card play-orange">
               <span class="play-kicker">MULTIPLAYER</span>
               <strong>ONLINE LOBBY</strong>
-              <span class="play-sub">Cloud Run / Workers</span>
+              <span class="play-sub">Private Rooms &amp; Quick Match</span>
             </button>
             <button type="button" id="btn-play-freeplay" class="play-card play-ghost">
               <span class="play-kicker">TRAINING</span>
@@ -74,9 +84,9 @@
               <span class="play-sub">Infinite Boost</span>
             </button>
             <button type="button" id="btn-open-garage" class="play-card play-garage">
-              <span class="play-kicker">6 CC0 CARS</span>
+              <span class="play-kicker">8 VEHICLES</span>
               <strong>GARAGE</strong>
-              <span class="play-sub">Chassis &amp; Paint</span>
+              <span class="play-sub">Hummer, Crawler &amp; Wraps</span>
             </button>
           </div>
         </footer>
@@ -84,12 +94,10 @@
 
       <!-- IN-MATCH HUD -->
       <section id="hud-overlay" class="hud-overlay" hidden>
-        <!-- Top Scoreboard -->
         <header class="hud-top">
           <div class="hud-left-controls">
             <button type="button" id="btn-hud-menu" class="hud-chip-btn" aria-label="Exit to Menu">✕ MENU</button>
             <span id="hud-ping" class="hud-pill" hidden>0 ms</span>
-            <span id="hud-fps" class="hud-pill">120 FPS</span>
           </div>
 
           <div class="scoreboard" aria-live="polite">
@@ -114,18 +122,15 @@
           </div>
         </header>
 
-        <!-- Quick Chat Feed & Picker -->
         <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
         <div id="quick-chat-bar" class="quick-chat-bar" hidden></div>
 
-        <!-- Center Event Banner (3-2-1, GO!, GOAL!, FLIP RESET, OVERTIME!) -->
         <div id="center-banner" class="center-banner" hidden>
           <div id="banner-kicker" class="banner-kicker"></div>
           <div id="banner-main" class="banner-main"></div>
           <div id="banner-sub" class="banner-sub"></div>
         </div>
 
-        <!-- Post-Match Overlay -->
         <div id="postmatch-card" class="postmatch-card" hidden>
           <div id="pm-result" class="pm-result">VICTORY!</div>
           <div id="pm-score" class="pm-score">3 - 1</div>
@@ -136,7 +141,7 @@
           </div>
         </div>
 
-        <!-- Boost Meter (Bottom Center) -->
+        <!-- Boost Meter -->
         <div class="boost-meter-wrap" aria-label="Boost Meter">
           <div class="boost-bar-track">
             <div id="boost-bar-fill" class="boost-bar-fill"></div>
@@ -147,16 +152,14 @@
           </div>
         </div>
 
-        <!-- Touch Controls Layer (iPhone 17+ Ergonomic Multi-Touch) -->
+        <!-- Touch Controls -->
         <div id="touch-layer" class="touch-layer">
-          <!-- Left Virtual Thumbstick Zone -->
           <div id="joystick-zone" class="joystick-zone" aria-label="Movement Joystick">
             <div id="joystick-base" class="joystick-base">
               <div id="joystick-knob" class="joystick-knob"></div>
             </div>
           </div>
 
-          <!-- Right Action Buttons -->
           <div class="action-cluster">
             <button type="button" id="btn-air-jump-boost" class="touch-btn touch-combo" aria-label="Boosted Jump">
               <span>FAST</span>
@@ -166,25 +169,24 @@
               <span>JUMP</span>
               <small>FLIP</small>
             </button>
-            <button type="button" id="btn-boost" class="touch-btn touch-boost" aria-label="Rocket Boost">
+            <button type="button" id="btn-boost" class="touch-btn touch-boost" aria-label="Rocket Boost Flight">
               <span>BOOST</span>
-              <small>JET</small>
+              <small>FLY</small>
             </button>
           </div>
         </div>
 
-        <!-- Desktop Controls Hint -->
         <div class="desktop-hint">
-          WASD / Arrows: Drive &amp; Aim • Space: Jump / Flip • Shift: Boost • E: Fast Aerial
+          WASD / Arrows: Drive &amp; Aim • Space: Jump / Flip • Shift: Boost Fly • E: Fast Aerial
         </div>
       </section>
 
-      <!-- GARAGE MODAL DIALOG -->
+      <!-- GARAGE MODAL -->
       <dialog id="garage-dialog" class="modal-dialog" closedby="any" aria-labelledby="garage-title">
         <div class="modal-shell">
           <header class="modal-header">
             <div>
-              <span class="modal-kicker">BLENDER SIMPLIFIED CC0 FLEET</span>
+              <span class="modal-kicker">67LORD CUSTOM SHOP</span>
               <h1 id="garage-title">Garage &amp; Loadout</h1>
             </div>
             <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Close Garage" autofocus>✕</button>
@@ -192,25 +194,31 @@
 
           <div class="modal-body garage-body">
             <div class="garage-section">
-              <h2>Chassis (CC0 1.0 Models)</h2>
+              <h2>Vehicles</h2>
               <div id="garage-car-grid" class="car-grid"></div>
             </div>
 
             <div class="garage-section">
-              <h2>Body Paint</h2>
+              <h2>Sponsor Wrap</h2>
+              <div id="garage-wrap-row" class="pill-row"></div>
+            </div>
+
+            <div class="garage-section">
+              <h2>Base Paint</h2>
               <div id="garage-paint-row" class="swatch-row"></div>
             </div>
 
             <div class="garage-section">
-              <h2>Rocket Boost Trail</h2>
+              <h2>Boost Trail</h2>
               <div id="garage-boost-row" class="swatch-row"></div>
             </div>
 
             <div class="garage-section">
-              <h2>AI Bot Difficulty</h2>
+              <h2>Bot Difficulty</h2>
               <div id="garage-diff-row" class="pill-row">
+                <button type="button" class="seg-btn active" data-diff="chill">Chill</button>
                 <button type="button" class="seg-btn" data-diff="rookie">Rookie</button>
-                <button type="button" class="seg-btn active" data-diff="pro">Pro</button>
+                <button type="button" class="seg-btn" data-diff="pro">Pro</button>
                 <button type="button" class="seg-btn" data-diff="allstar">All-Star</button>
               </div>
             </div>
@@ -222,33 +230,31 @@
         </div>
       </dialog>
 
-      <!-- MULTIPLAYER LOBBY MODAL DIALOG -->
+      <!-- MULTIPLAYER LOBBY MODAL -->
       <dialog id="lobby-dialog" class="modal-dialog" closedby="any" aria-labelledby="lobby-title">
         <div class="modal-shell">
           <header class="modal-header">
             <div>
-              <span class="modal-kicker">CLOUDFLARE WORKERS • GOOGLE CLOUD RUN</span>
-              <h1 id="lobby-title">Online Multiplayer Lobbies</h1>
+              <span class="modal-kicker">PLAY WITH FRIENDS</span>
+              <h1 id="lobby-title">Online Lobbies</h1>
             </div>
             <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Close Lobby" autofocus>✕</button>
           </header>
 
           <div class="modal-body lobby-body">
-            <!-- Server Connection Bar -->
             <div class="server-bar">
-              <label for="server-url-input">Server URL</label>
+              <label for="server-url-input">Server Address</label>
               <div class="server-input-row">
                 <input
                   id="server-url-input"
                   type="url"
-                  placeholder="http://localhost:8787 or https://your-worker.workers.dev"
+                  placeholder="Leave blank for local, or paste your hosted server URL"
                 />
                 <button type="button" id="btn-refresh-rooms" class="btn btn-ghost">Connect</button>
               </div>
-              <div id="server-status" class="server-status">Checking multiplayer server...</div>
+              <div id="server-status" class="server-status">Connecting...</div>
             </div>
 
-            <!-- Browser View (when not inside a room) -->
             <div id="lobby-browser-view">
               <div class="lobby-actions-row">
                 <button type="button" id="btn-quickmatch-1v1" class="btn btn-primary">⚡ Quick Match 1v1</button>
@@ -258,18 +264,17 @@
 
               <div class="join-code-row">
                 <label class="sr-only" for="room-code-input">Room Code</label>
-                <input id="room-code-input" type="text" maxlength="6" placeholder="ENTER 4-LETTER CODE (E.G. APEX)" />
+                <input id="room-code-input" type="text" maxlength="6" placeholder="ENTER 4-LETTER CODE" />
                 <button type="button" id="btn-join-code" class="btn btn-ghost">Join Code</button>
               </div>
 
               <div class="room-list-header">
-                <h2>Public Lobbies</h2>
+                <h2>Open Rooms</h2>
                 <button type="button" id="btn-reload-list" class="btn-link">Refresh</button>
               </div>
               <div id="public-room-list" class="room-list"></div>
             </div>
 
-            <!-- Active Room View (when connected to a room) -->
             <div id="lobby-room-view" hidden>
               <div class="room-banner">
                 <div>
@@ -278,7 +283,7 @@
                 </div>
                 <div class="room-toggles">
                   <button type="button" id="btn-toggle-mode" class="seg-btn">1v1</button>
-                  <button type="button" id="btn-toggle-bots" class="seg-btn active">Bot Fill: ON</button>
+                  <button type="button" id="btn-toggle-bots" class="seg-btn active">Bots: ON</button>
                 </div>
                 <button type="button" id="btn-leave-room" class="btn btn-ghost">Leave</button>
               </div>
@@ -302,20 +307,20 @@
 
               <div class="room-start-bar">
                 <button type="button" id="btn-lobby-ready" class="btn btn-cyan">READY UP</button>
-                <button type="button" id="btn-lobby-start" class="btn btn-primary">START MATCH NOW</button>
+                <button type="button" id="btn-lobby-start" class="btn btn-primary">START MATCH</button>
               </div>
             </div>
           </div>
         </div>
       </dialog>
 
-      <!-- SETTINGS & AUDIO DIALOG -->
+      <!-- SETTINGS MODAL -->
       <dialog id="settings-dialog" class="modal-dialog" closedby="any" aria-labelledby="settings-title">
         <div class="modal-shell">
           <header class="modal-header">
             <div>
-              <span class="modal-kicker">IPHONE 17+ PRO-MOTION &amp; LYRIA AUDIO</span>
-              <h1 id="settings-title">Settings</h1>
+              <span class="modal-kicker">AUDIO &amp; CONTROLS</span>
+              <h1 id="settings-title">Game Settings</h1>
             </div>
             <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Close Settings" autofocus>✕</button>
           </header>
@@ -324,33 +329,33 @@
             <div class="setting-row">
               <div>
                 <strong>Music Volume</strong>
-                <div id="lyria-status-text" class="setting-sub">Checking Lyria 4 tracks...</div>
+                <div class="setting-sub">Arena soundtrack</div>
               </div>
-              <input id="range-music" type="range" min="0" max="100" value="65" aria-label="Music Volume" />
+              <input id="range-music" type="range" min="0" max="100" value="62" aria-label="Music Volume" />
             </div>
 
             <div class="setting-row">
               <div>
                 <strong>Sound Effects</strong>
-                <div class="setting-sub">Boost jet, hits, flip resets &amp; goal horn</div>
+                <div class="setting-sub">Boost jets, impacts, flip resets &amp; goal horn</div>
               </div>
-              <input id="range-sfx" type="range" min="0" max="100" value="80" aria-label="SFX Volume" />
+              <input id="range-sfx" type="range" min="0" max="100" value="85" aria-label="SFX Volume" />
             </div>
 
             <div class="setting-row">
               <div>
-                <strong>Graphics Quality (iPhone 17+ GPU)</strong>
-                <div class="setting-sub">Adaptive DPR &amp; particle density for 120Hz</div>
+                <strong>Graphics Quality</strong>
+                <div class="setting-sub">Shadows, reflections &amp; detail</div>
               </div>
               <div class="pill-row">
-                <button type="button" class="seg-btn" data-gfx="balanced">60Hz Eco</button>
-                <button type="button" class="seg-btn active" data-gfx="ultra">120Hz Ultra</button>
+                <button type="button" class="seg-btn" data-gfx="balanced">Eco</button>
+                <button type="button" class="seg-btn active" data-gfx="ultra">Ultra</button>
               </div>
             </div>
 
             <div class="setting-row">
               <div>
-                <strong>Fast Aerial Combo Button</strong>
+                <strong>Fast Aerial Button</strong>
                 <div class="setting-sub">Dedicated Jump + Boost touch button</div>
               </div>
               <label class="switch-label">

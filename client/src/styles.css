@@ -225,18 +225,63 @@ button:active {
   font-size: 1.15rem;
 }
 
+.home-mid-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block-start: auto;
+  margin-block-end: 10px;
+  pointer-events: auto;
+}
+
 .home-car-caption {
-  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
   border-radius: 999px;
-  background: rgba(8, 13, 30, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 9, 36, 0.78);
+  border: 1px solid rgba(255, 42, 157, 0.35);
   backdrop-filter: blur(12px);
-  margin-block-start: auto;
-  margin-block-end: 10px;
+}
+
+.home-diff-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(12, 9, 36, 0.8);
+  border: 1px solid rgba(0, 240, 255, 0.32);
+  backdrop-filter: blur(12px);
+}
+
+.diff-label {
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  padding-inline: 4px;
+}
+
+.diff-chip {
+  min-block-size: 30px;
+  min-inline-size: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.diff-chip.active {
+  background: linear-gradient(135deg, var(--blue), #ff2a9d);
+  color: #050816;
 }
 
 .car-badge {
