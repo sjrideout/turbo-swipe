@@ -1,0 +1,22 @@
+{
+  "name": "turbo-swipe",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Turbo Swipe — 3D Mobile Rocket League Sideswipe Clone optimized for iPhone 17+",
+  "workspaces": [
+    "packages/shared",
+    "client",
+    "server/cloudrun",
+    "server/cloudflare"
+  ],
+  "scripts": {
+    "dev": "npm run dev:server & npm run dev:client",
+    "dev:client": "npm --workspace=client run dev",
+    "dev:server": "npm --workspace=server/cloudrun run dev",
+    "build": "npm --workspace=packages/shared run build && npm --workspace=client run build && npm --workspace=server/cloudrun run build",
+    "assets:simplify": "blender --background --python pipeline/simplify_assets.py",
+    "generate:music": "node scripts/generate-music-lyria.mjs",
+    "deploy:cloudrun": "bash server/cloudrun/deploy.sh",
+    "deploy:cloudflare": "npm --workspace=server/cloudflare run deploy"
+  }
+}

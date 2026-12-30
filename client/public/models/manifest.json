@@ -1,0 +1,84 @@
+{
+  "pipeline": "Blender 5.3.1 Headless CC0 Simplifier",
+  "cars": [
+    {
+      "id": "apex-gt",
+      "name": "Apex GT",
+      "file": "/models/apex-gt.glb",
+      "source": "Quaternius Realistic Car Pack (CC0 1.0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 3078,
+      "trisAfter": 1200,
+      "reductionPct": 61.0,
+      "bytesBefore": 75180,
+      "bytesAfter": 93268
+    },
+    {
+      "id": "hyper-viper",
+      "name": "Hyper Viper",
+      "file": "/models/hyper-viper.glb",
+      "source": "Quaternius Realistic Car Pack (CC0 1.0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 3148,
+      "trisAfter": 1224,
+      "reductionPct": 61.1,
+      "bytesBefore": 76044,
+      "bytesAfter": 121344
+    },
+    {
+      "id": "interceptor",
+      "name": "Interceptor",
+      "file": "/models/interceptor.glb",
+      "source": "Quaternius Realistic Car Pack (CC0 1.0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 3232,
+      "trisAfter": 1246,
+      "reductionPct": 61.4,
+      "bytesBefore": 79948,
+      "bytesAfter": 123744
+    },
+    {
+      "id": "octane-sedan",
+      "name": "Octane RS",
+      "file": "/models/octane-sedan.glb",
+      "source": "Kenney Car Kit 3.1 (CC0 1.0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 2088,
+      "trisAfter": 953,
+      "reductionPct": 54.4,
+      "bytesBefore": 177676,
+      "bytesAfter": 69904
+    },
+    {
+      "id": "turbo-hatch",
+      "name": "Turbo Hatch",
+      "file": "/models/turbo-hatch.glb",
+      "source": "Kenney Car Kit 3.1 (CC0 1.0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 2088,
+      "trisAfter": 954,
+      "reductionPct": 54.3,
+      "bytesBefore": 197804,
+      "bytesAfter": 70988
+    },
+    {
+      "id": "titan-suv",
+      "name": "Titan SUV",
+      "file": "/models/titan-suv.glb",
+      "source": "Kenney Car Kit 3.1 (CC0 1.0)",
+      "license": "CC0 1.0 Universal",
+      "trisBefore": 2086,
+      "trisAfter": 937,
+      "reductionPct": 55.1,
+      "bytesBefore": 175908,
+      "bytesAfter": 70088
+    }
+  ],
+  "props": {
+    "ball": {
+      "file": "/models/ball.glb",
+      "tris": 160,
+      "bytes": 15444
+    }
+  }
+}

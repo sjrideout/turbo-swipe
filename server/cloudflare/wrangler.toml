@@ -1,0 +1,13 @@
+name = "turbo-swipe-server"
+main = "src/worker.ts"
+compatibility_date = "2026-01-01"
+
+[durable_objects]
+bindings = [
+  { name = "LOBBY_DIRECTORY", class_name = "LobbyDirectory" },
+  { name = "GAME_ROOM", class_name = "GameRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LobbyDirectory", "GameRoom"]
