@@ -16,6 +16,7 @@
     "build": "npm --workspace=packages/shared run build && npm --workspace=client run build && npm --workspace=server/cloudrun run build",
     "assets:simplify": "blender --background --python pipeline/simplify_assets.py",
     "generate:music": "node scripts/generate-music-lyria.mjs",
+    "publish:pages": "bash scripts/publish-pages.sh",
     "deploy:cloudrun": "bash server/cloudrun/deploy.sh",
     "deploy:cloudflare": "npm --workspace=server/cloudflare run deploy"
   }
