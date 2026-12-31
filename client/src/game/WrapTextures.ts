@@ -55,28 +55,28 @@ export function getCarWrapTexture(wrapId: string | undefined, paintHex: string):
     ctx.fillStyle = '#ffd000';
     ctx.fillRect(0, 348, 512, 8);
 
-    // Centered #67 roundel + bold 67LORD sponsor on door
+    // Centered #67 roundel + bold 67LORD sponsor on door (tucked cleanly between wheel arches!)
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(178, 405, 34, 0, Math.PI * 2);
+    ctx.arc(194, 396, 30, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#0a0f24';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
     ctx.fillStyle = '#0a0f24';
-    ctx.font = '900 34px system-ui, sans-serif';
+    ctx.font = '900 30px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('67', 178, 407);
+    ctx.fillText('67', 194, 398);
 
     ctx.fillStyle = '#ffd000';
-    ctx.font = '900 32px system-ui, sans-serif';
+    ctx.font = '900 29px system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('67LORD', 222, 396);
+    ctx.fillText('67LORD', 232, 388);
     ctx.fillStyle = '#38bdf8';
-    ctx.font = '800 15px system-ui, sans-serif';
-    ctx.fillText('PLANET DUMB TURBO', 224, 422);
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.fillText('PLANET DUMB TURBO', 233, 412);
   } else if (id === 'lavatrice') {
     // --- TOP HALF: Clean crisp spin-cycle center stripe ---
     ctx.fillStyle = '#f8fafc';

@@ -1199,7 +1199,7 @@ export class Renderer3D {
     if (this.carTemplates.has(modelId) || this.loadingModels.has(modelId)) return;
     this.loadingModels.add(modelId);
     this.loader.load(
-      `models/${modelId}.glb?v=4`,
+      `models/${modelId}.glb?v=6`,
       (gltf) => {
         gltf.scene.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(gltf.scene);
@@ -1487,6 +1487,15 @@ export class Renderer3D {
               color: new THREE.Color('#141926'),
               metalness: 0.35,
               roughness: 0.52,
+              flatShading: false,
+            });
+          }
+          if (std.name.includes('CarPaint_Accent')) {
+            return new THREE.MeshStandardMaterial({
+              name: std.name,
+              color: new THREE.Color('#273248'),
+              metalness: 0.72,
+              roughness: 0.28,
               flatShading: false,
             });
           }

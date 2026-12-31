@@ -245,8 +245,17 @@ def classify_kenney_faces(obj, mats):
         obj.data.materials.append(m)
 
     uv_layer = obj.data.uv_layers.active
+    zs = [v.co.z for v in obj.data.vertices]
+    xs = [v.co.x for v in obj.data.vertices]
+    min_z, max_z = min(zs), max(zs)
+    min_x, max_x = min(xs), max(xs)
+    span_z = max(max_z - min_z, 0.001)
+    span_x = max(max_x - min_x, 0.001)
+
     for poly in obj.data.polygons:
         assigned = 0
+        z_rel = (poly.center.z - min_z) / span_z
+        x_rel = (poly.center.x - min_x) / span_x
         if pixels is not None and uv_layer is not None:
             u = sum(uv_layer.data[li].uv.x for li in poly.loop_indices) / len(poly.loop_indices)
             v = sum(uv_layer.data[li].uv.y for li in poly.loop_indices) / len(poly.loop_indices)
@@ -256,20 +265,26 @@ def classify_kenney_faces(obj, mats):
             r, g, b = pixels[idx], pixels[idx + 1], pixels[idx + 2]
             lum = 0.299 * r + 0.587 * g + 0.114 * b
             sat = max(r, g, b) - min(r, g, b)
-            if lum < 0.18:
-                assigned = 3
-            elif r > 0.78 and g > 0.78 and b < 0.55:
-                assigned = 4
-            elif r > 0.75 and g < 0.25 and b < 0.25 and poly.center.x < -0.5:
-                assigned = 5
-            elif b > r + 0.08 and 0.35 < lum < 0.78 and poly.center.z > 0.45:
-                assigned = 2
-            elif sat < 0.10 and 0.18 <= lum < 0.60:
-                assigned = 2 if poly.center.z > 0.52 else 3
-            elif sat < 0.12 and lum >= 0.60:
-                assigned = 1
+
+            is_greenhouse = 0.58 < z_rel < 0.94 and abs(poly.normal.z) < 0.72
+            if lum < 0.26 and z_rel < 0.55:
+                assigned = 3  # dark lower trim / undercarriage / wheel wells
+            elif x_rel > 0.88 and poly.normal.x > 0.45 and lum > 0.72:
+                assigned = 4  # front headlights only
+            elif x_rel < 0.12 and poly.normal.x < -0.45 and r > 0.65 and g < 0.35:
+                assigned = 5  # rear taillights only
+            elif is_greenhouse and (
+                (b >= r - 0.02 and sat < 0.25)
+                or lum > 0.84
+                or lum < 0.34
+            ):
+                assigned = 2  # windshield, rear window & side cabin glass!
+            elif sat < 0.14 and lum < 0.52 and z_rel < 0.52:
+                assigned = 3  # slate/grey lower bumpers & rocker panels
+            elif sat < 0.14 and lum >= 0.78 and z_rel < 0.55:
+                assigned = 1  # metallic bumper accent
             else:
-                assigned = 0
+                assigned = 0  # primary wrap-mapped body paint (doors, hood, fenders, roof!)
         poly.material_index = assigned
 
 
@@ -285,27 +300,25 @@ def classify_kenney_wheel(obj, mats):
 
 
 def remap_quaternius_materials(obj, cfg, mats, is_wheel=False):
-    old_mats = list(obj.data.materials)
-    new_mats = []
-    for m in old_mats:
+    # Replace slots IN PLACE so every polygon preserves its exact original material_index
+    # (never call materials.clear(), which resets all faces to slot 0!)
+    for idx, m in enumerate(list(obj.data.materials)):
         mname = m.name.split(".")[0] if m else ""
         if is_wheel:
-            new_mats.append(mats["rim"] if "grey" in mname.lower() or "silver" in mname.lower() else mats["tire"])
+            target = mats["rim"] if "grey" in mname.lower() or "silver" in mname.lower() else mats["tire"]
         elif mname in cfg.get("primary_mats", set()):
-            new_mats.append(mats["primary"])
+            target = mats["primary"]
         elif mname in cfg.get("glass_mats", set()):
-            new_mats.append(mats["glass"])
+            target = mats["glass"]
         elif mname in cfg.get("headlight_mats", set()):
-            new_mats.append(mats["headlight"])
+            target = mats["headlight"]
         elif mname in cfg.get("taillight_mats", set()):
-            new_mats.append(mats["taillight"])
+            target = mats["taillight"]
         elif mname in cfg.get("dark_mats", set()):
-            new_mats.append(mats["dark"])
+            target = mats["dark"]
         else:
-            new_mats.append(mats["accent"])
-    obj.data.materials.clear()
-    for m in new_mats:
-        obj.data.materials.append(m)
+            target = mats["accent"]
+        obj.data.materials[idx] = target
 
 
 def join_group(group, name):
@@ -603,12 +616,12 @@ def build_mega_hummer():
     frame.data.materials.append(mats["dark"])
     extras.append(frame)
 
-    # Chrome Front Bull-Bar
+    # Heavy Tactical Front Bull-Bar (dark gunmetal armor, not bright white block!)
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=(1.28, 0, 0.66))
     bull = bpy.context.active_object
-    bull.scale = (0.14, 1.32, 0.34)
+    bull.scale = (0.14, 1.32, 0.30)
     bpy.ops.object.transform_apply(scale=True)
-    bull.data.materials.append(mats["accent"])
+    bull.data.materials.append(mats["dark"])
     extras.append(bull)
 
     # Roof Off-Road LED Light Bar!
