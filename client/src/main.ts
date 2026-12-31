@@ -242,7 +242,7 @@ class TurboSwipeApp {
     const wrap = WRAP_CATALOG.find((w) => w.id === (this.cosmetics.wrapId ?? '67lord')) ?? WRAP_CATALOG[0];
     document.getElementById('home-car-badge')!.textContent = info.badge;
     document.getElementById('home-car-name')!.textContent = info.name;
-    document.getElementById('home-car-desc')!.textContent = `${wrap.name} • ${info.desc}`;
+    document.getElementById('home-car-desc')!.textContent = wrap.name;
   }
 
   private initDialogLightDismissFallback(): void {

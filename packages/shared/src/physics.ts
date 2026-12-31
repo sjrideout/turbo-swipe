@@ -810,37 +810,37 @@ function stepPhysicsBody(
         let shotType: ShotType = 'normal';
         let powerBoost = 1.0;
 
-        // Classify Sideswipe Signature Shots!
+        // Classify Sideswipe Signature Shots (balanced for control + rewarding flips)
         if (car.flipTimer > 0.12) {
           if (noseDot > 0.35) {
             shotType = 'red';      // Power Front Flip Shot!
-            powerBoost = 1.38;
+            powerBoost = 1.24;
           } else if (noseDot < -0.35) {
             shotType = 'gold';     // Gold Back-End Shot!
-            powerBoost = 1.48;
+            powerBoost = 1.30;
           } else if (bellyDot > 0.30) {
             shotType = 'purple';   // Purple Pop Shot!
-            powerBoost = 1.28;
+            powerBoost = 1.16;
           }
         } else if (!car.grounded && bellyDot > 0.45 && car.jumpHoldTimer > 0) {
           shotType = 'purple';
-          powerBoost = 1.25;
+          powerBoost = 1.14;
         }
 
         const carSpeed = Math.hypot(car.vx, car.vy);
-        const baseBounce = Math.max(-vn, 0) * 1.15;
-        const addedKick = (5.5 + carSpeed * 0.58) * powerBoost;
+        const baseBounce = Math.max(-vn, 0) * 0.72;
+        const addedKick = (2.8 + carSpeed * 0.34) * powerBoost;
         const totalImpulse = Math.min(PHYSICS.BALL_MAX_SPEED, baseBounce + addedKick);
 
-        // Blend collision normal with slight upward pop for satisfying aerial plays
+        // Blend collision normal with slight upward pop for controlled aerial plays
         let dirX = nx;
-        let dirY = ny + (shotType === 'purple' ? 0.35 : 0.12);
+        let dirY = ny + (shotType === 'purple' ? 0.30 : 0.10);
         const dLen = Math.hypot(dirX, dirY) || 1;
         dirX /= dLen;
         dirY /= dLen;
 
-        ball.vx = car.vx * 0.42 + dirX * totalImpulse;
-        ball.vy = car.vy * 0.42 + dirY * totalImpulse;
+        ball.vx = car.vx * 0.28 + dirX * totalImpulse;
+        ball.vy = car.vy * 0.28 + dirY * totalImpulse;
 
         // Clamp ball speed
         const bSpd = Math.hypot(ball.vx, ball.vy);
@@ -851,8 +851,8 @@ function stepPhysicsBody(
         }
 
         // Gentle recoil on car
-        car.vx -= nx * Math.min(4.5, totalImpulse * 0.14);
-        car.vy -= ny * Math.min(4.5, totalImpulse * 0.14);
+        car.vx -= nx * Math.min(3.6, totalImpulse * 0.12);
+        car.vy -= ny * Math.min(3.6, totalImpulse * 0.12);
 
         ball.lastTouchTeam = car.team;
         ball.lastTouchPlayerId = car.id;

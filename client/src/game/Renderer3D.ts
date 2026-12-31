@@ -215,12 +215,15 @@ export class Renderer3D {
 
   private camPos = new THREE.Vector3(0, 10, 36);
   private camTarget = new THREE.Vector3(0, 7.5, 0);
-  private showcaseCamGoal = new THREE.Vector3(0.45, 2.38, 7.3);
+  private showcaseCamGoal = new THREE.Vector3(0.95, 2.18, 7.6);
   private currentFov = 42;
   private currentRoll = 0;
   private speedLineIntensity = 0;
   private shakeIntensity = 0;
   private clockSec = 0;
+  private viewportW = 0;
+  private viewportH = 0;
+  private resizeObserver: ResizeObserver | null = null;
 
   // Instant Goal Replay ring buffer
   private replayFrames: ReplayFrame[] = [];
@@ -409,6 +412,12 @@ export class Renderer3D {
     }
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleDelayedResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(canvas);
+    }
     canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
     this.handleResize();
   }
@@ -516,17 +525,18 @@ export class Renderer3D {
   /**
    * Smart iPhone DPR cap + Dynamic Resolution Scaling (DRS).
    */
-  private applyPixelRatio(): void {
+  private applyPixelRatio(w?: number, h?: number): void {
     const baseMax = this.quality === 'ultra' ? (this.isMobile ? 1.85 : 2.0) : 1.35;
     const targetDpr = Math.max(1.0, Math.min(window.devicePixelRatio || 1, baseMax) * this.drsScale);
     this.renderer.setPixelRatio(targetDpr);
     this.composer.setPixelRatio(targetDpr);
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
+    const canvas = this.renderer.domElement;
+    const cw = Math.max(1, w ?? Math.round(canvas.clientWidth || window.innerWidth));
+    const ch = Math.max(1, h ?? Math.round(canvas.clientHeight || window.innerHeight));
     const bloomScale = this.isMobile ? 0.35 : 0.5;
     this.bloomPass.resolution.set(
-      Math.max(1, Math.floor(w * bloomScale)),
-      Math.max(1, Math.floor(h * bloomScale))
+      Math.max(1, Math.floor(cw * bloomScale)),
+      Math.max(1, Math.floor(ch * bloomScale))
     );
   }
 
@@ -556,13 +566,22 @@ export class Renderer3D {
   }
 
   private handleResize = (): void => {
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
+    const canvas = this.renderer.domElement;
+    const w = Math.max(1, Math.round(canvas.clientWidth || window.innerWidth));
+    const h = Math.max(1, Math.round(canvas.clientHeight || window.innerHeight));
+    this.viewportW = w;
+    this.viewportH = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this.applyPixelRatio();
+    this.applyPixelRatio(w, h);
+  };
+
+  private handleDelayedResize = (): void => {
+    this.handleResize();
+    setTimeout(this.handleResize, 120);
+    setTimeout(this.handleResize, 340);
   };
 
   private updateShadowFrustum(mode: 'showcase' | 'match'): void {
@@ -2183,6 +2202,14 @@ export class Renderer3D {
   }
 
   render(dt: number, state: MatchState | null, localPlayerId: string | null): void {
+    // Self-heal any iOS Safari / PWA rotation or address-bar aspect mismatch immediately
+    const canvas = this.renderer.domElement;
+    const cw = Math.round(canvas.clientWidth);
+    const ch = Math.round(canvas.clientHeight);
+    if (cw > 0 && ch > 0 && (cw !== this.viewportW || ch !== this.viewportH)) {
+      this.handleResize();
+    }
+
     this.clockSec += dt;
     this.sharedTime.value = this.clockSec;
     this.updateDynamicResolution(dt);
@@ -2202,8 +2229,11 @@ export class Renderer3D {
         const ka = this.clockSec * 0.65;
         this.showcaseKeyLight.position.set(Math.cos(ka) * 5.2, 4.2 + Math.sin(ka * 1.4) * 0.6, Math.sin(ka) * 5.2 + 2.2);
       }
-      this.camera.position.lerp(this.showcaseCamGoal, Math.min(1, dt * 5));
-      this.camera.lookAt(0, 1.0, 0);
+      const driftX = Math.sin(this.clockSec * 0.35) * 0.35;
+      const driftY = Math.cos(this.clockSec * 0.28) * 0.08;
+      this.tmpVecA.set(this.showcaseCamGoal.x + driftX, this.showcaseCamGoal.y + driftY, this.showcaseCamGoal.z);
+      this.camera.position.lerp(this.tmpVecA, Math.min(1, dt * 5));
+      this.camera.lookAt(0, 0.72, 0);
       this.updateJumbotron(0, 0, '67LORD ARENA');
       this.renderFrame();
       return;
@@ -2284,15 +2314,16 @@ export class Renderer3D {
         this.ballRoot.position.set(rf.ballX, rf.ballY, 0);
         this.ballMeshGroup.rotation.set(rf.ballRotX, 0, rf.ballRotZ);
         this.hexSharedUniforms.uBallPos.value.set(rf.ballX, rf.ballY, 0);
-        // Dramatic tight slow-mo replay zoom focused on the ball!
+        // Dramatic diagonal slow-mo replay zoom angled into the goal!
         const rSmooth = Math.min(1, dt * 6.5);
-        this.camTarget.x += (rf.ballX * 0.72 - this.camTarget.x) * rSmooth;
-        this.camTarget.y += (Math.max(5.5, rf.ballY * 0.75 + 1.5) - this.camTarget.y) * rSmooth;
-        this.camPos.x += (this.camTarget.x * 0.9 - this.camPos.x) * rSmooth;
-        this.camPos.y += (this.camTarget.y + 1.0 - this.camPos.y) * rSmooth;
-        this.camPos.z += (21.5 - this.camPos.z) * rSmooth;
+        const goalAngleX = -Math.sign(rf.ballX || 1) * 5.5;
+        this.camTarget.x += (rf.ballX * 0.82 - this.camTarget.x) * rSmooth;
+        this.camTarget.y += (Math.max(5.0, rf.ballY * 0.78 + 1.2) - this.camTarget.y) * rSmooth;
+        this.camPos.x += (this.camTarget.x * 0.75 + goalAngleX - this.camPos.x) * rSmooth;
+        this.camPos.y += (this.camTarget.y + 2.4 - this.camPos.y) * rSmooth;
+        this.camPos.z += (19.5 - this.camPos.z) * rSmooth;
         this.camera.position.set(this.camPos.x, this.camPos.y, this.camPos.z);
-        this.camera.lookAt(this.camTarget.x, this.camTarget.y - 0.2, 0);
+        this.camera.lookAt(this.camTarget.x, this.camTarget.y - 0.3, 0);
         this.renderFrame();
         return;
       }
@@ -2528,30 +2559,44 @@ export class Renderer3D {
   }
 
   private updateMatchCamera(dt: number, ball: BallState, car: CarState | null): void {
-    const fx = car ? ball.x * 0.58 + car.x * 0.42 : ball.x;
-    const fy = car ? ball.y * 0.56 + car.y * 0.44 : ball.y;
+    // Lead slightly ahead of ball momentum for dynamic action framing
+    const leadX = Math.max(-4.5, Math.min(4.5, ball.vx * 0.16));
+    const leadY = Math.max(-2.2, Math.min(2.6, ball.vy * 0.10));
+
+    const fx = car ? (ball.x + leadX) * 0.62 + car.x * 0.38 : ball.x + leadX;
+    const fy = car ? (ball.y + leadY) * 0.60 + car.y * 0.40 : ball.y + leadY;
     const spanX = car ? Math.abs(ball.x - car.x) : 10;
     const spanY = car ? Math.abs(ball.y - car.y) : 8;
 
-    const aspectBoost = this.camera.aspect < 1.3 ? 13.0 : this.camera.aspect < 1.85 ? 5.0 : 1.5;
-    const targetZ = Math.min(50, Math.max(29.5, 29.5 + spanX * 0.44 + spanY * 0.38 + aspectBoost));
+    const aspectBoost = this.camera.aspect < 1.3 ? 11.5 : this.camera.aspect < 1.85 ? 3.5 : 0.0;
+    const targetZ = Math.min(44, Math.max(24.5, 25.0 + spanX * 0.46 + spanY * 0.36 + aspectBoost));
 
-    const clampedX = Math.max(-11.0, Math.min(11.0, fx * 0.52));
-    const clampedY = Math.max(7.2, Math.min(13.2, fy * 0.55 + 3.8));
+    // Wider active tracking across the full pitch & sky
+    const clampedX = Math.max(-15.5, Math.min(15.5, fx * 0.72));
+    const clampedY = Math.max(5.6, Math.min(14.2, fy * 0.66 + 2.8));
 
-    const smooth = Math.min(1, dt * 7.5);
+    const smooth = Math.min(1, dt * 6.8);
     this.camTarget.x += (clampedX - this.camTarget.x) * smooth;
     this.camTarget.y += (clampedY - this.camTarget.y) * smooth;
 
-    const desiredPosX = this.camTarget.x * 0.88;
-    const desiredPosY = this.camTarget.y + 1.5;
-    this.camPos.x += (desiredPosX - this.camPos.x) * smooth;
-    this.camPos.y += (desiredPosY - this.camPos.y) * smooth;
-    this.camPos.z += (targetZ - this.camPos.z) * Math.min(1, dt * 5.0);
+    // Dynamic 3D oblique yaw angle (non-parallel to the track!):
+    // Swings behind the attacking play & slightly toward the player's side so you see 3D depth into the goals.
+    const arenaYaw = -this.camTarget.x * 0.34;
+    const playerSideBias = car ? Math.max(-3.6, Math.min(3.6, (car.x - ball.x) * 0.22)) : 0;
+    const desiredPosX = Math.max(-16.5, Math.min(16.5, this.camTarget.x + arenaYaw + playerSideBias));
+
+    // Dynamic stadium elevation: higher broadcast vantage on ground plays, tilting up smoothly on high aerials
+    const aerialRatio = Math.max(0, Math.min(1, (fy - 5.0) / 11.0));
+    const elevationOffset = 4.2 - aerialRatio * 3.0;
+    const desiredPosY = Math.max(6.8, Math.min(15.2, this.camTarget.y + elevationOffset));
+
+    this.camPos.x += (desiredPosX - this.camPos.x) * Math.min(1, dt * 5.2);
+    this.camPos.y += (desiredPosY - this.camPos.y) * Math.min(1, dt * 5.5);
+    this.camPos.z += (targetZ - this.camPos.z) * Math.min(1, dt * 4.8);
 
     const carSpeed = car ? Math.hypot(car.vx, car.vy) : 0;
-    const boostFactor = car && car.supersonic ? 1.0 : car && car.isBoosting ? 0.55 : Math.max(0, (carSpeed - 15) / 14);
-    const targetFov = 42 + boostFactor * 6.0;
+    const boostFactor = car && car.supersonic ? 1.0 : car && car.isBoosting ? 0.58 : Math.max(0, (carSpeed - 14) / 14);
+    const targetFov = 42 + boostFactor * 7.0;
     if (Math.abs(targetFov - this.currentFov) > 0.02) {
       this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 6.5);
       this.camera.fov = this.currentFov;
@@ -2566,7 +2611,7 @@ export class Renderer3D {
     }
     this.speedLinesMesh.visible = this.speedLineIntensity > 0.015;
 
-    const targetRoll = car ? Math.max(-0.035, Math.min(0.035, -car.vx * 0.0012)) : 0;
+    const targetRoll = car ? Math.max(-0.055, Math.min(0.055, -car.vx * 0.0018)) : 0;
     this.currentRoll += (targetRoll - this.currentRoll) * Math.min(1, dt * 5.0);
 
     let sx = 0;
@@ -2578,7 +2623,7 @@ export class Renderer3D {
     }
 
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
-    this.camera.lookAt(this.camTarget.x, this.camTarget.y - 0.4, 0);
+    this.camera.lookAt(this.camTarget.x, this.camTarget.y - 0.65, 0);
     this.camera.rotation.z += this.currentRoll;
   }
 

@@ -48,10 +48,22 @@
       <section id="home-overlay" class="home-overlay">
         <header class="home-top-bar">
           <div class="brand-lockup">
-            <span class="brand-tag">67LORD ARENA • SEASON 1</span>
             <h1 class="brand-title">TURBO <span>SWIPE</span></h1>
+            <div class="home-car-caption">
+              <span id="home-car-badge" class="car-badge">SUPER</span>
+              <strong id="home-car-name">Apex GT</strong>
+              <span id="home-car-desc" class="car-meta">67LORD Pro</span>
+            </div>
           </div>
+
           <div class="home-top-actions">
+            <div class="home-diff-bar" role="group" aria-label="Bot Difficulty">
+              <span class="diff-label">BOT</span>
+              <button type="button" class="diff-chip active" data-home-diff="chill">CHILL</button>
+              <button type="button" class="diff-chip" data-home-diff="rookie">ROOKIE</button>
+              <button type="button" class="diff-chip" data-home-diff="pro">PRO</button>
+              <button type="button" class="diff-chip" data-home-diff="allstar">ALL-STAR</button>
+            </div>
             <div class="pilot-pill">
               <label class="sr-only" for="pilot-name-input">Pilot Name</label>
               <input id="pilot-name-input" type="text" maxlength="16" value="ACE PILOT" placeholder="Pilot Name" />
@@ -60,48 +72,27 @@
           </div>
         </header>
 
-        <div class="home-mid-row">
-          <div class="home-car-caption">
-            <span id="home-car-badge" class="car-badge">SUPER</span>
-            <strong id="home-car-name">Apex GT</strong>
-            <span id="home-car-desc" class="car-meta">67LORD Pro Wrap</span>
-          </div>
-
-          <div class="home-diff-bar" role="group" aria-label="Bot Difficulty">
-            <span class="diff-label">BOT:</span>
-            <button type="button" class="diff-chip active" data-home-diff="chill">CHILL</button>
-            <button type="button" class="diff-chip" data-home-diff="rookie">ROOKIE</button>
-            <button type="button" class="diff-chip" data-home-diff="pro">PRO</button>
-            <button type="button" class="diff-chip" data-home-diff="allstar">ALL-STAR</button>
-          </div>
-        </div>
-
         <footer class="home-bottom-bar">
           <div class="mode-grid">
             <button type="button" id="btn-play-1v1" class="play-card play-primary">
-              <span class="play-kicker">SOLO ARENA</span>
-              <strong>1v1 VS BOT</strong>
-              <span id="play-1v1-sub" class="play-sub">2:00 • Chill Bot</span>
+              <strong>1v1 BOT</strong>
+              <span id="play-1v1-sub" class="play-sub">2:00 • Chill</span>
             </button>
             <button type="button" id="btn-play-2v2" class="play-card play-cyan">
-              <span class="play-kicker">TEAM CHAOS</span>
               <strong>2v2 DOUBLES</strong>
-              <span class="play-sub">Squad vs 67LORD Bots</span>
+              <span class="play-sub">Team Arena</span>
             </button>
             <button type="button" id="btn-play-online" class="play-card play-orange">
-              <span class="play-kicker">MULTIPLAYER</span>
-              <strong>ONLINE LOBBY</strong>
-              <span class="play-sub">Private Rooms &amp; Quick Match</span>
+              <strong>ONLINE</strong>
+              <span class="play-sub">Rooms &amp; Quick</span>
             </button>
             <button type="button" id="btn-play-freeplay" class="play-card play-ghost">
-              <span class="play-kicker">TRAINING</span>
               <strong>FREEPLAY</strong>
-              <span class="play-sub">Infinite Boost</span>
+              <span class="play-sub">Training</span>
             </button>
             <button type="button" id="btn-open-garage" class="play-card play-garage">
-              <span class="play-kicker">8 VEHICLES</span>
               <strong>GARAGE</strong>
-              <span class="play-sub">Hummer, Crawler &amp; Wraps</span>
+              <span class="play-sub">Cars &amp; Wraps</span>
             </button>
           </div>
         </footer>
