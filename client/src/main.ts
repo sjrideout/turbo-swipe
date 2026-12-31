@@ -750,37 +750,38 @@ class TurboSwipeApp {
 
     for (const evt of events) {
       if (evt.type === 'countdown' && evt.value) {
-        this.showBanner('GET READY', String(evt.value), '', 850);
+        this.showBanner('GET READY', String(evt.value), '', 850, true);
       } else if (evt.type === 'kickoff') {
-        this.showBanner('', 'GO!', '', 700);
+        this.showBanner('', 'GO!', '', 650, true);
       } else if (evt.type === 'flip_reset' && evt.playerId === this.localPlayerId) {
-        this.showBanner('AIR MECHANIC', 'FLIP RESET!', '+35 BOOST', 900);
+        this.showBanner('', 'FLIP RESET!', '+35 BOOST', 800);
       } else if (evt.type === 'callout' && evt.callout) {
-        const kicker = evt.playerName ? evt.playerName.toUpperCase() : 'NICE PLAY';
+        const kicker = evt.playerName ? evt.playerName.toUpperCase() : '';
         const pts = evt.callout === 'EPIC SAVE' ? '+75 PTS' : evt.callout === 'SAVE' ? '+50 PTS' : '+20 PTS';
-        this.showBanner(kicker, `${evt.callout}!`, pts, 1050);
+        this.showBanner(kicker, `${evt.callout}!`, pts, 900);
       } else if (evt.type === 'demo') {
-        this.showBanner('SUPERSONIC DEMOLITION', 'BOOM!', `${evt.playerName || 'PILOT'} ✕ ${evt.victimName || 'RIVAL'}`, 1350);
+        this.showBanner('DEMOLITION', 'BOOM!', `${evt.playerName || 'PILOT'} ✕ ${evt.victimName || 'RIVAL'}`, 1100);
       } else if (evt.type === 'hit' && evt.playerId === this.localPlayerId && evt.shotType && evt.shotType !== 'normal') {
         const label = evt.shotType === 'gold' ? 'GOLD SHOT!' : evt.shotType === 'purple' ? 'PURPLE SHOT!' : 'POWER SHOT!';
-        this.showBanner('', label, '', 700);
+        this.showBanner('', label, '', 650);
       } else if (evt.type === 'goal') {
         const teamName = evt.team === 'blue' ? 'BLUE SCORES!' : 'ORANGE SCORES!';
         const longTag = evt.callout === 'LONG GOAL' ? ' • LONG GOAL!' : '';
-        this.showBanner(teamName, `${evt.playerName || 'GOAL!'}`, `${evt.power ?? 80} KM/H${longTag}`, 1600);
+        this.showBanner(teamName, `${evt.playerName || 'GOAL!'}`, `${evt.power ?? 80} KM/H${longTag}`, 1500, true);
       } else if (evt.type === 'overtime') {
-        this.showBanner('SUDDEN DEATH', 'OVERTIME!', 'NEXT GOAL WINS', 2200);
+        this.showBanner('SUDDEN DEATH', 'OVERTIME!', 'NEXT GOAL WINS', 2000, true);
       } else if (evt.type === 'match_end') {
         this.showPostMatch();
       }
     }
   }
 
-  private showBanner(kicker: string, main: string, sub: string, durationMs: number): void {
+  private showBanner(kicker: string, main: string, sub: string, durationMs: number, major = false): void {
     this.bannerKicker.textContent = kicker;
     this.bannerMain.textContent = main;
     this.bannerSub.textContent = sub;
     this.bannerSub.hidden = !sub;
+    this.centerBanner.classList.toggle('banner-major', major);
     this.centerBanner.hidden = false;
 
     if (this.bannerTimeout) clearTimeout(this.bannerTimeout);
