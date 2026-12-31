@@ -58,6 +58,14 @@ class TurboSwipeApp {
   private onlineFillBots = true;
   private onlineReady = false;
   private portraitDismissed = false;
+  // Dirty-checked HUD caches (eliminates 120Hz DOM layout thrash on iPhone Safari!)
+  private lastHudBlue = -1;
+  private lastHudOrange = -1;
+  private lastHudTimer = '';
+  private lastHudSub = '';
+  private lastHudOt = false;
+  private lastHudBoost = -1;
+  private lastHudFlip: boolean | null = null;
 
   // DOM references
   private homeOverlay = document.getElementById('home-overlay')!;
@@ -92,9 +100,12 @@ class TurboSwipeApp {
       joystickZone: document.getElementById('joystick-zone')!,
       joystickBase: document.getElementById('joystick-base')!,
       joystickKnob: document.getElementById('joystick-knob')!,
+      joystickArrow: document.getElementById('joystick-arrow'),
+      actionCluster: document.getElementById('action-cluster')!,
       btnJump: document.getElementById('btn-jump')!,
       btnBoost: document.getElementById('btn-boost')!,
       btnCombo: document.getElementById('btn-air-jump-boost')!,
+      btnRoll: document.getElementById('btn-air-roll'),
       onFirstGesture: () => this.sound.unlock(),
     });
 
@@ -144,12 +155,44 @@ class TurboSwipeApp {
     this.syncDifficultyUi();
     this.updateHomeCarCaption();
     this.renderQuickChats();
-    this.renderer.setMode('showcase', this.cosmetics);
     this.updateOrientationHint();
     window.addEventListener('resize', () => this.updateOrientationHint());
     initOfflinePwa(() => this.appMode === 'home');
 
+    void this.bootAndStart();
+  }
+
+  private async bootAndStart(): Promise<void> {
+    const loaderEl = document.getElementById('boot-loader');
+    const fillEl = document.getElementById('boot-bar-fill');
+    const statusEl = document.getElementById('boot-status');
+    const pctEl = document.getElementById('boot-pct');
+
+    const setProgress = (pct: number, label: string) => {
+      const clamped = Math.max(5, Math.min(100, Math.round(pct)));
+      if (fillEl) fillEl.style.width = `${clamped}%`;
+      if (statusEl) statusEl.textContent = label;
+      if (pctEl) pctEl.textContent = `${clamped}%`;
+    };
+
+    try {
+      await Promise.all([
+        this.renderer.preloadCoreAssets(this.cosmetics, setProgress),
+        this.sound.prefetchCoreAudio(),
+      ]);
+    } catch {
+      this.renderer.setMode('showcase', this.cosmetics);
+    }
+
+    setProgress(100, 'Ready!');
+    if (loaderEl) {
+      loaderEl.classList.add('done');
+      setTimeout(() => loaderEl.remove(), 420);
+    }
+
+    this.lastFrameMs = performance.now();
     requestAnimationFrame(this.loop);
+    this.renderer.startIdleGaragePrefetch(this.cosmetics.modelId);
   }
 
   private loadCosmetics(): CarCosmetics {
@@ -314,6 +357,12 @@ class TurboSwipeApp {
     const fastAerialToggle = document.getElementById('toggle-fast-aerial') as HTMLInputElement;
     fastAerialToggle.addEventListener('change', () => {
       document.getElementById('btn-air-jump-boost')!.hidden = !fastAerialToggle.checked;
+    });
+
+    const airRollToggle = document.getElementById('toggle-air-roll') as HTMLInputElement | null;
+    airRollToggle?.addEventListener('change', () => {
+      const btn = document.getElementById('btn-air-roll');
+      if (btn) btn.hidden = !airRollToggle.checked;
     });
 
     // Lobby controls
@@ -501,12 +550,18 @@ class TurboSwipeApp {
     for (const r of rooms) {
       const row = document.createElement('div');
       row.className = 'room-item';
-      row.innerHTML = `
-        <div>
-          <strong>${r.name}</strong> <span class="car-badge">${r.code}</span>
-          <div class="room-item-meta">${r.mode.toUpperCase()} • ${r.players}/${r.maxPlayers} players • ${r.phase}</div>
-        </div>
-      `;
+      const infoDiv = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.textContent = r.name;
+      const badge = document.createElement('span');
+      badge.className = 'car-badge';
+      badge.textContent = r.code;
+      const meta = document.createElement('div');
+      meta.className = 'room-item-meta';
+      meta.textContent = `${r.mode.toUpperCase()} • ${r.players}/${r.maxPlayers} players • ${r.phase}`;
+      infoDiv.append(strong, ' ', badge, meta);
+      row.appendChild(infoDiv);
+
       const joinBtn = document.createElement('button');
       joinBtn.type = 'button';
       joinBtn.className = 'btn btn-primary';
@@ -548,7 +603,11 @@ class TurboSwipeApp {
 
     for (const p of this.onlineLobbyPlayers) {
       const li = document.createElement('li');
-      li.innerHTML = `<span>${p.name}${p.isHost ? ' ★' : ''}</span><span>${p.ready ? '✓ READY' : '...'}</span>`;
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = `${p.name}${p.isHost ? ' ★' : ''}`;
+      const stateSpan = document.createElement('span');
+      stateSpan.textContent = p.ready ? '✓ READY' : '...';
+      li.append(nameSpan, stateSpan);
       if (p.team === 'blue') blueList.appendChild(li);
       else orangeList.appendChild(li);
     }
@@ -717,7 +776,11 @@ class TurboSwipeApp {
     for (const c of sorted) {
       const row = document.createElement('div');
       row.className = 'pm-stat-row';
-      row.innerHTML = `<span>${c.name} (${c.team.toUpperCase()})</span><span>${c.goals}G • ${c.shots}S • ${c.score} PTS</span>`;
+      const left = document.createElement('span');
+      left.textContent = `${c.name} (${c.team.toUpperCase()})`;
+      const right = document.createElement('span');
+      right.textContent = `${c.goals}G • ${c.shots}S • ${c.score} PTS`;
+      row.append(left, right);
       statsEl.appendChild(row);
     }
 
@@ -741,28 +804,52 @@ class TurboSwipeApp {
 
   private updateHud(): void {
     if (!this.matchState) return;
-    this.scoreBlueEl.textContent = String(this.matchState.scoreBlue);
-    this.scoreOrangeEl.textContent = String(this.matchState.scoreOrange);
+    if (this.matchState.scoreBlue !== this.lastHudBlue) {
+      this.lastHudBlue = this.matchState.scoreBlue;
+      this.scoreBlueEl.textContent = String(this.matchState.scoreBlue);
+    }
+    if (this.matchState.scoreOrange !== this.lastHudOrange) {
+      this.lastHudOrange = this.matchState.scoreOrange;
+      this.scoreOrangeEl.textContent = String(this.matchState.scoreOrange);
+    }
 
-    if (this.matchState.mode === 'freeplay') {
-      this.timerEl.textContent = '∞';
-      this.timerEl.classList.remove('overtime');
-      this.timerSubEl.textContent = 'FREEPLAY';
-    } else {
+    let timerStr = '∞';
+    let subStr = 'FREEPLAY';
+    let isOt = false;
+    if (this.matchState.mode !== 'freeplay') {
       const t = Math.max(0, Math.ceil(this.matchState.timeRemaining));
       const m = Math.floor(t / 60);
       const s = t % 60;
-      this.timerEl.textContent = `${this.matchState.isOvertime ? '+' : ''}${m}:${s.toString().padStart(2, '0')}`;
-      this.timerEl.classList.toggle('overtime', this.matchState.isOvertime);
-      this.timerSubEl.textContent = this.matchState.isOvertime ? 'OVERTIME' : this.matchState.mode.toUpperCase();
+      isOt = this.matchState.isOvertime;
+      timerStr = `${isOt ? '+' : ''}${m}:${s.toString().padStart(2, '0')}`;
+      subStr = isOt ? 'OVERTIME' : this.matchState.mode.toUpperCase();
+    }
+    if (timerStr !== this.lastHudTimer) {
+      this.lastHudTimer = timerStr;
+      this.timerEl.textContent = timerStr;
+    }
+    if (isOt !== this.lastHudOt) {
+      this.lastHudOt = isOt;
+      this.timerEl.classList.toggle('overtime', isOt);
+    }
+    if (subStr !== this.lastHudSub) {
+      this.lastHudSub = subStr;
+      this.timerSubEl.textContent = subStr;
     }
 
     const myCar = this.matchState.cars.find((c) => c.id === this.localPlayerId) ?? this.matchState.cars[0];
     if (myCar) {
-      this.boostValEl.textContent = String(Math.round(myCar.boost));
-      this.boostFillEl.style.transform = `scaleX(${(myCar.boost / 100).toFixed(3)})`;
-      this.flipPillEl.classList.toggle('ready', myCar.hasFlip);
-      this.flipPillEl.textContent = myCar.hasFlip ? 'FLIP READY' : 'NO FLIP';
+      const boostInt = Math.round(myCar.boost);
+      if (boostInt !== this.lastHudBoost) {
+        this.lastHudBoost = boostInt;
+        this.boostValEl.textContent = String(boostInt);
+        this.boostFillEl.style.transform = `scaleX(${(myCar.boost / 100).toFixed(3)})`;
+      }
+      if (myCar.hasFlip !== this.lastHudFlip) {
+        this.lastHudFlip = myCar.hasFlip;
+        this.flipPillEl.classList.toggle('ready', myCar.hasFlip);
+        this.flipPillEl.textContent = myCar.hasFlip ? 'FLIP READY' : 'NO FLIP';
+      }
       const spdRatio = Math.min(1, Math.hypot(myCar.vx, myCar.vy) / PHYSICS.MAX_SPEED);
       this.sound.setBoostActive(myCar.isBoosting && this.matchState.phase === 'playing', spdRatio);
     }

@@ -137,11 +137,14 @@ export class NetClient {
     });
 
     ws.addEventListener('close', () => {
+      // Ignore stale close events from a socket we already intentionally disconnected/replaced
+      if (this.ws !== ws) return;
       this.cleanup();
       this.callbacks.onDisconnect('Disconnected from room');
     });
 
     ws.addEventListener('error', () => {
+      if (this.ws !== ws) return;
       this.cleanup();
       this.callbacks.onDisconnect('Connection error');
     });

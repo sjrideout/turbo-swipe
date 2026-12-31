@@ -428,8 +428,7 @@ button:active {
   font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.05em;
-  background: rgba(10, 15, 34, 0.72);
-  backdrop-filter: blur(10px);
+  background: rgba(8, 12, 30, 0.86);
 }
 
 .hud-pill {
@@ -447,10 +446,9 @@ button:active {
   align-items: stretch;
   border-radius: 16px;
   overflow: hidden;
-  background: rgba(6, 10, 24, 0.85);
+  background: rgba(6, 10, 24, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(14px);
 }
 
 .score-side {
@@ -527,9 +525,8 @@ button:active {
   border-radius: 10px;
   font-size: 0.78rem;
   font-weight: 700;
-  background: rgba(6, 10, 24, 0.76);
+  background: rgba(6, 10, 24, 0.86);
   border-left: 3px solid var(--blue);
-  backdrop-filter: blur(8px);
   animation: fadeSlideIn 0.18s ease;
 }
 
@@ -753,8 +750,34 @@ button:active {
 
 .joystick-base.active {
   opacity: 1;
-  border-color: rgba(0, 212, 255, 0.8);
+  border-color: rgba(0, 240, 255, 0.85);
   box-shadow: 0 0 26px rgba(0, 212, 255, 0.35);
+}
+
+.joystick-base.air-roll {
+  border-color: #ff2a9d;
+  box-shadow: 0 0 30px rgba(255, 42, 157, 0.55);
+}
+
+.joystick-arrow {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.08s ease;
+}
+
+.joystick-arrow::after {
+  content: '';
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-left: 10px solid #00f0ff;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  filter: drop-shadow(0 0 6px #00f0ff);
 }
 
 .joystick-knob {
@@ -768,14 +791,18 @@ button:active {
 
 .action-cluster {
   position: fixed;
-  right: calc(max(18px, var(--safe-right)) + 8px);
-  bottom: calc(max(14px, var(--safe-bottom)) + 8px);
+  right: calc(max(16px, var(--safe-right)) + 6px);
+  bottom: calc(max(12px, var(--safe-bottom)) + 6px);
+  padding: 12px;
   display: grid;
   grid-template-areas:
-    '. combo'
+    'roll combo'
     'jump boost';
   gap: 12px;
+  align-items: end;
+  justify-items: center;
   pointer-events: auto;
+  touch-action: none;
 }
 
 .touch-btn {
@@ -789,9 +816,9 @@ button:active {
   font-weight: 900;
   font-size: 0.82rem;
   letter-spacing: 0.04em;
-  backdrop-filter: blur(8px);
   touch-action: none;
   user-select: none;
+  pointer-events: none;
 }
 
 .touch-btn small {
@@ -802,32 +829,114 @@ button:active {
 
 .touch-jump {
   grid-area: jump;
-  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.55), rgba(2, 132, 199, 0.4));
-  border: 2px solid rgba(56, 189, 248, 0.85);
-  box-shadow: 0 6px 24px rgba(0, 212, 255, 0.3);
+  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.72), rgba(2, 132, 199, 0.58));
+  border: 2px solid rgba(56, 189, 248, 0.9);
+  box-shadow: 0 6px 20px rgba(0, 212, 255, 0.3);
 }
 
 .touch-boost {
   grid-area: boost;
-  inline-size: 84px;
-  block-size: 84px;
-  background: radial-gradient(circle at 35% 30%, rgba(255, 136, 0, 0.65), rgba(234, 88, 12, 0.45));
-  border: 2px solid rgba(255, 159, 28, 0.9);
-  box-shadow: 0 6px 24px rgba(255, 106, 0, 0.35);
+  inline-size: 86px;
+  block-size: 86px;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 136, 0, 0.78), rgba(234, 88, 12, 0.62));
+  border: 2px solid rgba(255, 159, 28, 0.95);
+  box-shadow: 0 6px 22px rgba(255, 106, 0, 0.35);
 }
 
 .touch-combo {
   grid-area: combo;
   inline-size: 62px;
   block-size: 62px;
-  justify-self: center;
-  background: radial-gradient(circle at 35% 30%, rgba(250, 204, 21, 0.55), rgba(202, 138, 4, 0.42));
-  border: 2px solid rgba(253, 224, 71, 0.85);
+  background: radial-gradient(circle at 35% 30%, rgba(250, 204, 21, 0.7), rgba(202, 138, 4, 0.55));
+  border: 2px solid rgba(253, 224, 71, 0.9);
   font-size: 0.7rem;
 }
 
-.touch-combo[hidden] {
+.touch-roll {
+  grid-area: roll;
+  inline-size: 56px;
+  block-size: 56px;
+  background: radial-gradient(circle at 35% 30%, rgba(236, 72, 153, 0.68), rgba(131, 24, 67, 0.58));
+  border: 2px solid rgba(244, 114, 182, 0.9);
+  font-size: 0.66rem;
+}
+
+.touch-combo[hidden],
+.touch-roll[hidden] {
   display: none;
+}
+
+/* First-Load Boot Progress Overlay */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 38%, #1a1048 0%, #07051d 72%);
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+}
+
+.boot-loader.done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.boot-card {
+  width: min(360px, 84vw);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.boot-kicker {
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #38bdf8;
+}
+
+.boot-title {
+  margin: 0;
+  font-size: clamp(2rem, 6vw, 2.9rem);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: -0.02em;
+}
+
+.boot-title span {
+  background: linear-gradient(90deg, #00f0ff, #ff6a00);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.boot-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  overflow: hidden;
+  padding: 2px;
+}
+
+.boot-bar-fill {
+  height: 100%;
+  width: 5%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00f0ff, #ff2a9d, #ffd000);
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.65);
+  transition: width 0.2s ease-out;
+}
+
+.boot-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: rgba(226, 232, 240, 0.8);
 }
 
 .touch-btn.pressed {

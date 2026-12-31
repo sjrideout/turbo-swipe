@@ -187,7 +187,9 @@ function resolveArenaBounds(x: number, y: number, radius: number, allowGoalEntry
   let py = y;
 
   const inGoalYBand = py > gBot + radius * 0.2 && py < gTop - radius * 0.2;
-  const insideGoalX = Math.abs(px) > hw - radius * 0.5;
+  // Only enter goal pocket geometry once center is actually across the goal line
+  // (prevents cars riding up the corner wall from snapping up onto the goal ledge!)
+  const insideGoalX = Math.abs(px) > hw + 0.05;
 
   // Goalpost circular bevels (4 posts: left/right × bottom/top)
   const posts: [number, number][] = [

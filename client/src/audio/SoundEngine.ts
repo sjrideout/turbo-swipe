@@ -43,8 +43,9 @@ export class SoundEngine {
   private musicDuck: GainNode | null = null;
   private sfxGain: GainNode | null = null;
 
-  // Decoded studio-generated SFX AudioBuffers
+  // Decoded studio-generated SFX AudioBuffers + pre-fetched raw bytes for instant first-tap decode
   private sfxBuffers = new Map<SfxName, AudioBuffer>();
+  private sfxRawBytes = new Map<SfxName, ArrayBuffer>();
   private sfxLoading = false;
 
   // Continuous boost loop source + gain
@@ -153,15 +154,40 @@ export class SoundEngine {
     this.boostLoopGain.connect(this.sfxGain);
   }
 
+  /**
+   * Prefetches raw SFX MP3 bytes during the boot loader so first tap decodes instantaneously!
+   */
+  async prefetchCoreAudio(): Promise<void> {
+    await Promise.all(
+      SFX_LIST.map(async (name) => {
+        if (this.sfxRawBytes.has(name)) return;
+        try {
+          const res = await fetch(`audio/sfx/${name}.mp3`);
+          if (!res.ok) return;
+          this.sfxRawBytes.set(name, await res.arrayBuffer());
+        } catch {
+          // ignore
+        }
+      })
+    );
+  }
+
   private async preloadSfxBuffers(ac: AudioContext): Promise<void> {
     if (this.sfxLoading) return;
     this.sfxLoading = true;
     await Promise.all(
       SFX_LIST.map(async (name) => {
         try {
-          const res = await fetch(`audio/sfx/${name}.mp3`);
-          if (!res.ok) return;
-          const arr = await res.arrayBuffer();
+          let arr = this.sfxRawBytes.get(name);
+          if (arr) {
+            // slice() copies bytes so decodeAudioData doesn't detach our cached ArrayBuffer on iOS watchdog rebuild!
+            arr = arr.slice(0);
+          } else {
+            const res = await fetch(`audio/sfx/${name}.mp3`);
+            if (!res.ok) return;
+            arr = await res.arrayBuffer();
+            this.sfxRawBytes.set(name, arr.slice(0));
+          }
           const buf = await ac.decodeAudioData(arr);
           this.sfxBuffers.set(name, buf);
           if (name === 'boost-loop' && ac === this.ctx && this.boostLoopGain && !this.boostLoopSrc) {

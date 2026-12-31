@@ -375,6 +375,13 @@ export class GameRoomController {
         this.snapshotCounter = 0;
         this.broadcastSnapshot();
       }
+
+      if (this.state.phase === 'finished') {
+        this.stopLoop();
+        for (const p of this.players.values()) p.info.ready = false;
+        this.broadcastLobby();
+        this.onSummaryChange?.(this.getSummary());
+      }
     }, 16);
   }
 

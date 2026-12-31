@@ -515,6 +515,14 @@ export class GameRoom {
         this.snapshotCounter = 0;
         this.broadcastSnapshot();
       }
+
+      // Stop ticking once match ends so finished rooms don't burn DO CPU forever
+      if (this.state.phase === 'finished') {
+        this.stopLoop();
+        for (const p of this.players.values()) p.info.ready = false;
+        this.broadcastLobby();
+        void this.syncDirectory();
+      }
     }, 16);
   }
 

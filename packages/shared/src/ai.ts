@@ -116,15 +116,16 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
   let jumpPressed = false;
   let boost = false;
 
-  // Kickoff behavior scaled by difficulty
+  // Kickoff behavior scaled by difficulty (hold slightly down when boosting on kickoff so bot stays grounded!)
   const isKickoff = Math.hypot(ball.x, ball.vx) < 1.2 && state.tick % 600 < 240;
   if (isKickoff) {
     moveX = attackDir * skill.throttle;
-    moveY = 0;
     boost = skill.kickoffBoost && car.boost > 25;
+    moveY = boost ? -0.55 : 0;
     if (skill.canGroundJump && distToBall < 4.5 && car.grounded) {
       jump = true;
       jumpPressed = true;
+      moveY = 0;
     }
     return { moveX, moveY, jump, jumpPressed, boost, airRoll: false };
   }

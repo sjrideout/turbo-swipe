@@ -19,6 +19,21 @@
       <!-- 3D Arena Canvas -->
       <canvas id="game-canvas" aria-label="Turbo Swipe 3D Arena"></canvas>
 
+      <!-- First-Load Boot Progress Overlay -->
+      <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
+        <div class="boot-card">
+          <span class="boot-kicker">67LORD ARENA • SEASON 1</span>
+          <h1 class="boot-title">TURBO <span>SWIPE</span></h1>
+          <div class="boot-bar-track" aria-hidden="true">
+            <div id="boot-bar-fill" class="boot-bar-fill"></div>
+          </div>
+          <div class="boot-meta">
+            <span id="boot-status">Initializing Arena...</span>
+            <span id="boot-pct">5%</span>
+          </div>
+        </div>
+      </div>
+
       <!-- Portrait Orientation Hint -->
       <div id="rotate-banner" class="rotate-banner" hidden>
         <div class="rotate-card">
@@ -152,15 +167,20 @@
           </div>
         </div>
 
-        <!-- Touch Controls -->
+        <!-- Touch Controls (Rocket League Sideswipe Ergonomics) -->
         <div id="touch-layer" class="touch-layer">
           <div id="joystick-zone" class="joystick-zone" aria-label="Movement Joystick">
             <div id="joystick-base" class="joystick-base">
+              <div id="joystick-arrow" class="joystick-arrow" aria-hidden="true"></div>
               <div id="joystick-knob" class="joystick-knob"></div>
             </div>
           </div>
 
-          <div class="action-cluster">
+          <div id="action-cluster" class="action-cluster">
+            <button type="button" id="btn-air-roll" class="touch-btn touch-roll" aria-label="Air Roll">
+              <span>ROLL</span>
+              <small>180°</small>
+            </button>
             <button type="button" id="btn-air-jump-boost" class="touch-btn touch-combo" aria-label="Boosted Jump">
               <span>FAST</span>
               <small>AERIAL</small>
@@ -177,7 +197,7 @@
         </div>
 
         <div class="desktop-hint">
-          WASD / Arrows: Drive &amp; Aim • Space: Jump / Flip • Shift: Boost Fly • E: Fast Aerial
+          WASD / Arrows: Drive &amp; Aim • Space: Jump / Flip • Shift: Boost Fly • E: Fast Aerial • Q: Air Roll
         </div>
       </section>
 
@@ -360,6 +380,17 @@
               </div>
               <label class="switch-label">
                 <input id="toggle-fast-aerial" type="checkbox" checked />
+                <span>Enabled</span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Air Roll Button</strong>
+                <div class="setting-sub">Tap ROLL or double-tap left stick to spin</div>
+              </div>
+              <label class="switch-label">
+                <input id="toggle-air-roll" type="checkbox" checked />
                 <span>Enabled</span>
               </label>
             </div>
