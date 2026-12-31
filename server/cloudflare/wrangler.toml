@@ -3,7 +3,6 @@ main = "src/worker.ts"
 compatibility_date = "2026-12-30"
 
 routes = [
-  { pattern = "fun.rideout.xyz", custom_domain = true },
   { pattern = "turbo-swipe.rideout.xyz", custom_domain = true }
 ]
 
