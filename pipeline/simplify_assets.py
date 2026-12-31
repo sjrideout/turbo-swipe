@@ -170,21 +170,25 @@ def generate_wrap_uvs(obj):
 
     for poly in mesh.polygons:
         n = poly.normal
-        is_top = abs(n.z) > 0.65
+        is_top = abs(n.z) > 0.62
         is_back_side = n.y > 0.0
         for li in poly.loop_indices:
             v = verts[mesh.loops[li].vertex_index].co
             u_raw = (v.x - min_x) / span_x
             if is_top:
-                # Top roof/hood stripe band -> v in [0.02, 0.45] (top of canvas with flipY=false!)
+                # Blender glTF exporter flips V (v_gltf = 1 - v_blender).
+                # Top/hood/roof maps to TOP half of canvas (v_gltf in [0.02, 0.46] => v_blender in [0.54, 0.98])
                 u = u_raw
-                vv = 0.02 + ((v.y - min_y) / span_y) * 0.43
+                y_norm = (v.y - min_y) / span_y
+                vv = 0.54 + y_norm * 0.44
             else:
-                # Side door sponsor band -> v in [0.52, 0.96] (bottom of canvas, top-of-door at smaller v!)
-                # Mirror u on opposite side so 67LORD / LAVATRICE reads left-to-right on BOTH sides!
+                # Side doors map to BOTTOM half of canvas (v_gltf in [0.52, 0.98] => v_blender in [0.02, 0.48])
+                # Top of door (z_norm=1) -> v_blender=0.48 (v_gltf=0.52, top of lower half!)
+                # Bottom of door (z_norm=0) -> v_blender=0.02 (v_gltf=0.98, bottom of lower half!)
+                # Mirror u on back side so sponsor text reads left-to-right on BOTH sides!
                 u = (1.0 - u_raw) if is_back_side else u_raw
                 z_norm = (v.z - min_z) / span_z
-                vv = 0.96 - z_norm * 0.44
+                vv = 0.02 + z_norm * 0.46
             uv_layer.data[li].uv = (u, vv)
 
 

@@ -1199,7 +1199,7 @@ export class Renderer3D {
     if (this.carTemplates.has(modelId) || this.loadingModels.has(modelId)) return;
     this.loadingModels.add(modelId);
     this.loader.load(
-      `models/${modelId}.glb?v=3`,
+      `models/${modelId}.glb?v=4`,
       (gltf) => {
         gltf.scene.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(gltf.scene);
@@ -1470,13 +1470,23 @@ export class Renderer3D {
             });
           }
           if (std.name.includes('CarGlass')) {
+            // Dielectric smoked dark tinted automotive glass (NOT metal chrome!)
             return new THREE.MeshPhysicalMaterial({
               name: std.name,
-              color: new THREE.Color('#091326'),
-              metalness: 0.88,
-              roughness: 0.08,
-              clearcoat: 0.9,
-              clearcoatRoughness: 0.08,
+              color: new THREE.Color('#070b14'),
+              metalness: 0.06,
+              roughness: 0.06,
+              clearcoat: 1.0,
+              clearcoatRoughness: 0.05,
+              flatShading: false,
+            });
+          }
+          if (std.name.includes('CarTrim_Dark')) {
+            return new THREE.MeshStandardMaterial({
+              name: std.name,
+              color: new THREE.Color('#141926'),
+              metalness: 0.35,
+              roughness: 0.52,
               flatShading: false,
             });
           }
