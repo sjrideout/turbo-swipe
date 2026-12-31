@@ -809,17 +809,24 @@ def build_hex_crawler():
 
 
 def build_rocket_ball():
+    """
+    Console-grade Beveled Hex-Panel Rocket Ball with glowing plasma core,
+    recessed dark titanium seam cage, brushed metallic armor plates, and
+    glowing dual-axis equatorial energy rings!
+    """
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    panel_light = make_pbr_mat("BallPanel_Light", (0.90, 0.94, 0.99), metallic=0.55, roughness=0.22)
-    panel_dark = make_pbr_mat("BallPanel_Dark", (0.14, 0.17, 0.26), metallic=0.72, roughness=0.26)
-    seam_glow = make_pbr_mat("BallGlow", (0.30, 0.88, 1.0), metallic=0.1, roughness=0.1, emission=(0.30, 0.88, 1.0), emission_strength=3.8)
+    panel_light = make_pbr_mat("BallPanel_Light", (0.86, 0.91, 0.98), metallic=0.68, roughness=0.20)
+    panel_dark = make_pbr_mat("BallPanel_Dark", (0.11, 0.14, 0.22), metallic=0.80, roughness=0.28)
+    seam_glow = make_pbr_mat("BallGlow", (0.20, 0.92, 1.0), metallic=0.05, roughness=0.10, emission=(0.20, 0.92, 1.0), emission_strength=4.5)
 
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.94, location=(0, 0, 0))
+    # Smooth glowing plasma inner sphere visible through hex panel channels
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.92, location=(0, 0, 0))
     core = bpy.context.active_object
     core.name = "ball_core"
     core.data.materials.append(seam_glow)
-    bpy.ops.object.shade_flat()
+    bpy.ops.object.shade_smooth()
 
+    # Beveled multi-panel armored soccer shell (subdivisions=2 -> 80 faces inset + extruded!)
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=1.0, location=(0, 0, 0))
     shell = bpy.context.active_object
     shell.name = "ball_shell"
@@ -829,23 +836,44 @@ def build_rocket_ball():
     bm = bmesh.new()
     bm.from_mesh(shell.data)
     bm.faces.ensure_lookup_table()
-    res = bmesh.ops.inset_individual(bm, faces=list(bm.faces), thickness=0.045, depth=0.015)
-    bmesh.ops.delete(bm, geom=res["faces"], context="FACES")
+    # First inset creates the glowing plasma channels between armor plates
+    outer_faces = list(bm.faces)
+    res1 = bmesh.ops.inset_individual(bm, faces=outer_faces, thickness=0.055, depth=0.0, use_even_offset=True)
+    # Delete the outer frame strips so the glowing core shines right through the seams!
+    bmesh.ops.delete(bm, geom=res1["faces"], context="FACES")
+
+    # Extrude each surviving panel slightly outward + chamfer top bevel for crisp specular catches!
     bm.faces.ensure_lookup_table()
-    for i, f in enumerate(bm.faces):
-        c = f.calc_center_median()
-        val = math.sin(c.x * 4.2) * math.cos(c.y * 4.2) * math.sin(c.z * 4.2)
-        f.material_index = 1 if (val > 0.08 or i % 5 == 0) else 0
+    plates = list(bm.faces)
+    res2 = bmesh.ops.inset_individual(bm, faces=plates, thickness=0.032, depth=0.026, use_even_offset=True)
+
+    # Assign classic high-contrast Rocket League panel pattern (dark hex clusters vs silver plates)
+    for f in bm.faces:
+        c = f.calc_center_median().normalized()
+        # Symmetric icosahedral soccer-like dark accents around key axes
+        band = abs(c.x) < 0.20 or abs(c.y) < 0.20 or abs(c.z) < 0.20
+        spot = (abs(c.x) > 0.72) or (abs(c.y) > 0.72) or (abs(c.z) > 0.72)
+        f.material_index = 1 if (spot or (not band and (c.x * c.y * c.z) > 0.04)) else 0
+
     bm.to_mesh(shell.data)
     bm.free()
-    bpy.ops.object.shade_flat()
+    smooth_with_creases(shell, 34.0)
+
+    # Glowing equatorial plasma stabilizer ring recessed slightly around the ball
+    bpy.ops.mesh.primitive_torus_add(
+        major_radius=0.965, minor_radius=0.032, major_segments=32, minor_segments=8, location=(0, 0, 0)
+    )
+    ring = bpy.context.active_object
+    ring.name = "ball_ring"
+    ring.data.materials.append(seam_glow)
+    bpy.ops.object.shade_smooth()
 
     out_path = os.path.join(OUT_DIR, "ball.glb")
     bpy.ops.export_scene.gltf(
         filepath=out_path, export_format="GLB", export_apply=True,
         export_materials="EXPORT", export_texcoords=False, export_normals=True, export_yup=True
     )
-    tris = count_tris([core, shell])
+    tris = count_tris([core, shell, ring])
     size = os.path.getsize(out_path)
     print(f"EXPORTED ball.glb | tris: {tris} | size: {size//1024}KB")
     return {"file": "models/ball.glb", "tris": tris, "bytes": size}

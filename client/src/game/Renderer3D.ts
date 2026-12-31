@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   ARENA,
   BallState,
@@ -12,7 +15,16 @@ import {
   PHYSICS,
   Team,
 } from '@turbo-swipe/shared';
-import { getCarWrapTexture } from './WrapTextures';
+import { getCarWrapMaps } from './WrapTextures';
+import {
+  createBoostPlumeMaterial,
+  createGoalFieldMaterial,
+  createHexCageMaterial,
+  createNeonStadiumPMREM,
+  createPitchRoughnessTexture,
+  createSpeedLinesMaterial,
+  createTurntableTextures,
+} from './ArenaShaders';
 
 interface Particle {
   active: boolean;
@@ -29,10 +41,13 @@ interface Particle {
   g: number;
   b: number;
   gravity: number;
+  stretch: number;
 }
 
-interface Shockwave {
+interface PooledShockwave {
+  active: boolean;
   mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   life: number;
   maxLife: number;
   maxScale: number;
@@ -54,8 +69,12 @@ interface CarVisual {
   thrusterMat: THREE.MeshStandardMaterial | null;
   flameOuterL: THREE.Mesh;
   flameOuterR: THREE.Mesh;
-  flameCoreL: THREE.Mesh;
-  flameCoreR: THREE.Mesh;
+  flameMat: THREE.ShaderMaterial;
+  boostRibbonMesh: THREE.Mesh;
+  boostRibbonGeo: THREE.BufferGeometry;
+  boostRibbonMat: THREE.MeshBasicMaterial;
+  boostRibbonXY: Float32Array;
+  boostRibbonActive: number;
   underglow: THREE.Mesh;
   flipRing: THREE.Mesh;
   sonicCone: THREE.Mesh;
@@ -67,10 +86,14 @@ interface CarVisual {
 
 const MAX_PARTICLES = 500;
 const TRAIL_SEGMENTS = 24;
+const CAR_TRAIL_SEGMENTS = 16;
+const SHOCKWAVE_POOL_SIZE = 8;
 const CROWD_COUNT = 300;
 
 export class Renderer3D {
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private loader = new GLTFLoader();
@@ -83,29 +106,43 @@ export class Renderer3D {
   private ballRoot = new THREE.Group();
   private ballMeshGroup = new THREE.Group();
   private ballCoreMat: THREE.MeshStandardMaterial | null = null;
+  private ballRing: THREE.Object3D | null = null;
   private ballShadow: THREE.Mesh;
   private ballLight: THREE.PointLight;
   private ballHalo: THREE.Sprite;
 
-  private ballTrailPts: THREE.Vector3[] = [];
+  // Zero-allocation Float32Array ring buffer for ball plasma ribbon (#20)
+  private ballTrailXY = new Float32Array(TRAIL_SEGMENTS * 2);
+  private ballTrailInit = false;
   private ballTrailGeo: THREE.BufferGeometry;
   private ballTrailMesh: THREE.Mesh;
   private ballTrailMat: THREE.MeshBasicMaterial;
 
-  // Showcase turntable
+  // Showcase turntable (#5)
   private showcaseGroup = new THREE.Group();
   private showcaseRingMat!: THREE.MeshBasicMaterial;
+  private showcaseKeyLight!: THREE.PointLight;
   private showcaseCarVisual: CarVisual | null = null;
   private showcaseAngle = 0.62;
   private mode: 'showcase' | 'match' = 'showcase';
 
-  // Arena dynamic visuals + 67LORD animated background mascots!
-  private blueGoalBarrierMat!: THREE.MeshBasicMaterial;
-  private orangeGoalBarrierMat!: THREE.MeshBasicMaterial;
+  // Shared shader uniforms (#12, #15, #16, #18)
+  private sharedTime = { value: 0 };
+  private hexSharedUniforms = {
+    uTime: this.sharedTime,
+    uBallPos: { value: new THREE.Vector3(0, 6, 0) },
+    uBallColor: { value: new THREE.Color('#00f0ff') },
+  };
+  private blueGoalFieldMat!: THREE.ShaderMaterial;
+  private orangeGoalFieldMat!: THREE.ShaderMaterial;
+  private speedLinesMat!: THREE.ShaderMaterial;
+  private speedLinesMesh!: THREE.Mesh;
+
   private spotlights: THREE.Mesh[] = [];
   private crowdMesh!: THREE.InstancedMesh;
   private crowdBasePos: { x: number; y: number; z: number; phase: number }[] = [];
   private crowdExcitement = 0;
+  private crowdAccum = 0;
   private boostPadRings: THREE.Mesh[] = [];
 
   // 67LORD Background Cameos
@@ -120,19 +157,35 @@ export class Renderer3D {
   private jumbotronTex!: THREE.CanvasTexture;
   private lastJumbotronKey = '';
 
+  // Single-draw-call Instanced Velocity-Stretched Spark Pool (#13)
   private particles: Particle[] = [];
   private particleMesh: THREE.InstancedMesh;
   private dummy = new THREE.Object3D();
   private tmpColor = new THREE.Color();
-  private shockwaves: Shockwave[] = [];
+  private tmpVecA = new THREE.Vector3();
+  private tmpVecB = new THREE.Vector3();
+  private tmpQuat = new THREE.Quaternion();
+  private readonly unitZ = new THREE.Vector3(0, 0, 1);
+
+  // Pre-pooled shockwaves (#20 — zero per-hit allocations!)
+  private shockwavePool: PooledShockwave[] = [];
   private glowTex: THREE.CanvasTexture;
 
   private camPos = new THREE.Vector3(0, 10, 36);
   private camTarget = new THREE.Vector3(0, 7.5, 0);
+  private showcaseCamGoal = new THREE.Vector3(0.45, 2.38, 7.3);
+  private currentFov = 42;
+  private currentRoll = 0;
+  private speedLineIntensity = 0;
   private shakeIntensity = 0;
   private clockSec = 0;
 
+  // Adaptive DPR & Dynamic Resolution Scaling (#3)
   private quality: 'ultra' | 'balanced' = 'ultra';
+  private drsScale = 1.0;
+  private drsFrameAccum = 0;
+  private drsFrameCount = 0;
+  private drsLastAdjust = 0;
   private sunLight!: THREE.DirectionalLight;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -145,23 +198,49 @@ export class Renderer3D {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.28;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.applyPixelRatio();
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#130b2e', 0.0046);
+    this.scene.fog = new THREE.FogExp2('#130b2e', 0.0044);
 
     this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.25, 300);
+    this.scene.add(this.camera);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.032).texture;
-    this.scene.environment = envTex;
-    this.scene.environmentIntensity = 1.15;
-    pmrem.dispose();
+    // #1: Custom Synthwave Neon Stadium PMREM IBL (replaces generic white RoomEnvironment!)
+    this.scene.environment = createNeonStadiumPMREM(this.renderer);
+    this.scene.environmentIntensity = 1.28;
+
+    // #2: Half-Resolution Selective Bloom Composer (HalfFloatType + 4x MSAA on WebGL2!)
+    const initW = Math.max(1, window.innerWidth);
+    const initH = Math.max(1, window.innerHeight);
+    const rt = new THREE.WebGLRenderTarget(initW, initH, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+    });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(initW * 0.5)), Math.max(1, Math.floor(initH * 0.5))),
+      0.32, // crisp neon glow without washing out wraps or grilles
+      0.46, // tight refined halo radius
+      1.06  // selective HDR threshold: only true neon/emissives bloom!
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
+    this.applyPixelRatio();
 
     this.glowTex = this.createRadialGlowTexture();
+
+    // #15: Camera-locked supersonic edge speed-lines overlay (0 DOM overhead!)
+    this.speedLinesMat = createSpeedLinesMaterial(this.sharedTime);
+    this.speedLinesMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.speedLinesMat);
+    this.speedLinesMesh.frustumCulled = false;
+    this.speedLinesMesh.renderOrder = 999;
+    this.speedLinesMesh.visible = false;
+    this.scene.add(this.speedLinesMesh);
 
     this.buildSkyDome();
     this.setupLighting();
@@ -170,7 +249,7 @@ export class Renderer3D {
     // Ball setup
     this.ballShadow = this.createShadowBlob(1.75);
     this.scene.add(this.ballShadow);
-    this.ballLight = new THREE.PointLight('#00f0ff', 5.5, 15);
+    this.ballLight = new THREE.PointLight('#00f0ff', 6.5, 16);
     this.ballRoot.add(this.ballLight);
 
     this.ballHalo = new THREE.Sprite(
@@ -178,7 +257,7 @@ export class Renderer3D {
         map: this.glowTex,
         color: '#00f0ff',
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.42,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -188,7 +267,7 @@ export class Renderer3D {
     this.ballRoot.add(this.ballMeshGroup);
     this.scene.add(this.ballRoot);
 
-    // Tapered 3D plasma ribbon trail
+    // Tapered 3D plasma ribbon trail for the ball
     this.ballTrailGeo = new THREE.BufferGeometry();
     const posArr = new Float32Array(TRAIL_SEGMENTS * 2 * 3);
     const idxArr: number[] = [];
@@ -201,7 +280,7 @@ export class Renderer3D {
     this.ballTrailMat = new THREE.MeshBasicMaterial({
       color: '#00f0ff',
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.68,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -213,12 +292,12 @@ export class Renderer3D {
     this.buildShowcaseTurntable();
     this.scene.add(this.showcaseGroup);
 
-    // Single-draw-call Instanced Particle Pool
-    const pGeo = new THREE.OctahedronGeometry(0.19, 0);
+    // #13: Single-draw-call Instanced Velocity-Stretched Spark Pool
+    const pGeo = new THREE.OctahedronGeometry(0.14, 0);
     const pMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -228,7 +307,7 @@ export class Renderer3D {
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.particles.push({
         active: false, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0,
-        life: 0, maxLife: 1, size: 0.1, r: 1, g: 1, b: 1, gravity: 0,
+        life: 0, maxLife: 1, size: 0.1, r: 1, g: 1, b: 1, gravity: 0, stretch: 1,
       });
       this.dummy.position.set(0, -100, 0);
       this.dummy.scale.set(0.001, 0.001, 0.001);
@@ -237,6 +316,23 @@ export class Renderer3D {
       this.particleMesh.setColorAt(i, this.tmpColor.setRGB(1, 1, 1));
     }
     this.scene.add(this.particleMesh);
+
+    // #20: Pre-pool Shockwave rings (eliminates mid-match geometry/shader allocations!)
+    const swGeo = new THREE.RingGeometry(0.72, 1.0, 32);
+    for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#00f0ff',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(swGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.shockwavePool.push({ active: false, mesh, mat, life: 0, maxLife: 1, maxScale: 5 });
+    }
 
     this.preloadAssets();
 
@@ -248,22 +344,84 @@ export class Renderer3D {
   setQuality(q: 'ultra' | 'balanced'): void {
     this.quality = q;
     this.renderer.shadowMap.enabled = q === 'ultra';
+    this.drsScale = 1.0;
     this.applyPixelRatio();
   }
 
+  /**
+   * #3: Smart iPhone DPR cap (2.0x max instead of 3.0x = 55% fragment fill-rate savings!)
+   * combined with smooth Dynamic Resolution Scaling (DRS).
+   */
   private applyPixelRatio(): void {
-    const maxDpr = this.quality === 'ultra' ? 3.0 : 1.5;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    const baseMax = this.quality === 'ultra' ? 2.0 : 1.4;
+    const targetDpr = Math.max(1.0, Math.min(window.devicePixelRatio || 1, baseMax) * this.drsScale);
+    this.renderer.setPixelRatio(targetDpr);
+    this.composer.setPixelRatio(targetDpr);
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+  }
+
+  private updateDynamicResolution(dt: number): void {
+    if (this.clockSec < 2.5) return;
+    this.drsFrameAccum += dt;
+    this.drsFrameCount++;
+    if (this.drsFrameCount < 45) return;
+
+    const avgMs = (this.drsFrameAccum / this.drsFrameCount) * 1000;
+    this.drsFrameAccum = 0;
+    this.drsFrameCount = 0;
+
+    if (this.clockSec - this.drsLastAdjust < 1.8) return;
+
+    let nextScale = this.drsScale;
+    if (avgMs > 20.5 && this.drsScale > 0.78) {
+      nextScale = Math.max(0.78, this.drsScale - 0.08);
+    } else if (avgMs < 11.5 && this.drsScale < 1.0) {
+      nextScale = Math.min(1.0, this.drsScale + 0.06);
+    }
+    if (Math.abs(nextScale - this.drsScale) > 0.01) {
+      this.drsScale = nextScale;
+      this.drsLastAdjust = this.clockSec;
+      this.applyPixelRatio();
+    }
   }
 
   private handleResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera.aspect = w / Math.max(1, h);
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
     this.applyPixelRatio();
   };
+
+  /**
+   * #4: Tightens the directional shadow frustum to match Garage (5.5m) vs Match (23m),
+   * giving 3x-5x crisper car shadows at 0 extra GPU cost!
+   */
+  private updateShadowFrustum(mode: 'showcase' | 'match'): void {
+    const cam = this.sunLight.shadow.camera;
+    if (mode === 'showcase') {
+      cam.left = -5.5;
+      cam.right = 5.5;
+      cam.top = 5.5;
+      cam.bottom = -2.5;
+      cam.near = 6;
+      cam.far = 48;
+      this.sunLight.position.set(6, 18, 12);
+    } else {
+      cam.left = -23;
+      cam.right = 23;
+      cam.top = 19;
+      cam.bottom = -2;
+      cam.near = 4;
+      cam.far = 72;
+      this.sunLight.position.set(10, 32, 24);
+    }
+    cam.updateProjectionMatrix();
+  }
 
   private createRadialGlowTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
@@ -283,7 +441,6 @@ export class Renderer3D {
   }
 
   private buildSkyDome(): void {
-    // Rich Outrun / Synthwave Sunset-Violet-Cyan sky!
     const c = document.createElement('canvas');
     c.width = 512;
     c.height = 256;
@@ -298,7 +455,6 @@ export class Renderer3D {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
 
-    // Electric Cyan & Molten Coral horizon washes
     const leftWash = ctx.createRadialGradient(110, 165, 10, 110, 165, 175);
     leftWash.addColorStop(0, 'rgba(0, 238, 255, 0.45)');
     leftWash.addColorStop(1, 'rgba(0, 238, 255, 0)');
@@ -329,7 +485,7 @@ export class Renderer3D {
       )
     );
 
-    // 67LORD Easter Egg: "The Moon Quit" -> Giant goofy glowing Replacement Moon high in the sky!
+    // 67LORD Easter Egg: Giant goofy glowing Replacement Moon
     const mc = document.createElement('canvas');
     mc.width = 256;
     mc.height = 256;
@@ -342,7 +498,6 @@ export class Renderer3D {
     mctx.beginPath();
     mctx.arc(128, 128, 118, 0, Math.PI * 2);
     mctx.fill();
-    // Subtle craters & hilarious unbothered face ("The Moon Quit" replacement!)
     mctx.fillStyle = 'rgba(180, 83, 9, 0.22)';
     mctx.beginPath(); mctx.arc(72, 84, 22, 0, Math.PI * 2); mctx.fill();
     mctx.beginPath(); mctx.arc(185, 165, 26, 0, Math.PI * 2); mctx.fill();
@@ -364,32 +519,27 @@ export class Renderer3D {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight('#d8eaff', '#2c174d', 1.45);
+    const hemi = new THREE.HemisphereLight('#d8eaff', '#2c174d', 1.35);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight('#fff6e8', 2.4);
+    this.sunLight = new THREE.DirectionalLight('#fff6e8', 2.35);
     this.sunLight.position.set(10, 32, 24);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.bias = -0.0012;
-    this.sunLight.shadow.normalBias = 0.025;
-    this.sunLight.shadow.camera.left = -28;
-    this.sunLight.shadow.camera.right = 28;
-    this.sunLight.shadow.camera.top = 24;
-    this.sunLight.shadow.camera.bottom = -6;
-    this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 75;
+    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.normalBias = 0.022;
+    this.updateShadowFrustum('showcase');
     this.scene.add(this.sunLight);
 
-    const magentaRim = new THREE.DirectionalLight('#ff4fd8', 1.0);
+    const magentaRim = new THREE.DirectionalLight('#ff4fd8', 1.15);
     magentaRim.position.set(-16, 16, -20);
     this.scene.add(magentaRim);
 
-    const blueGoalLight = new THREE.PointLight('#00e5ff', 58, 48, 1.3);
+    const blueGoalLight = new THREE.PointLight('#00e5ff', 62, 48, 1.3);
     blueGoalLight.position.set(-ARENA.HALF_W + 3.5, 9.5, 6);
     this.scene.add(blueGoalLight);
 
-    const orangeGoalLight = new THREE.PointLight('#ff6a00', 58, 48, 1.3);
+    const orangeGoalLight = new THREE.PointLight('#ff6a00', 62, 48, 1.3);
     orangeGoalLight.position.set(ARENA.HALF_W - 3.5, 9.5, 6);
     this.scene.add(orangeGoalLight);
   }
@@ -400,7 +550,6 @@ export class Renderer3D {
     c.height = 512;
     const ctx = c.getContext('2d')!;
 
-    // Rich electric cyber-turf (vivid aqua-indigo left -> royal violet midfield -> warm amber-crimson right!)
     const baseGrad = ctx.createLinearGradient(0, 0, 1024, 0);
     baseGrad.addColorStop(0.0, '#04395e');
     baseGrad.addColorStop(0.25, '#0b3b5b');
@@ -410,13 +559,11 @@ export class Renderer3D {
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, 1024, 512);
 
-    // Mowed cyber-turf stripes
     for (let i = 0; i < 16; i++) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.055)' : 'rgba(0, 0, 0, 0.07)';
       ctx.fillRect(i * 64, 0, 64, 512);
     }
 
-    // Crisp neon hex/grid lines
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.18)';
     ctx.lineWidth = 2;
     for (let x = 0; x <= 1024; x += 64) {
@@ -426,7 +573,6 @@ export class Renderer3D {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1024, y); ctx.stroke();
     }
 
-    // Glowing sideline strips
     ctx.fillStyle = '#00f0ff';
     ctx.fillRect(0, 12, 512, 10);
     ctx.fillRect(0, 490, 512, 10);
@@ -434,15 +580,13 @@ export class Renderer3D {
     ctx.fillRect(512, 12, 512, 10);
     ctx.fillRect(512, 490, 512, 10);
 
-    // Penalty boxes
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.68)';
     ctx.lineWidth = 5;
     ctx.strokeRect(10, 106, 150, 300);
     ctx.strokeStyle = 'rgba(255, 115, 0, 0.68)';
     ctx.strokeRect(864, 106, 150, 300);
 
-    // Midfield #67 emblem watermark!
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.font = '900 108px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -473,10 +617,12 @@ export class Renderer3D {
     const depth = ARENA.DEPTH_Z;
     const halfD = depth * 0.5;
 
+    // #17: Matte cyber-turf + glossy wet-glass #67 emblem & neon court lines via roughnessMap!
     const floorMat = new THREE.MeshStandardMaterial({
       map: this.createPitchTexture(),
-      roughness: 0.24,
-      metalness: 0.36,
+      roughnessMap: createPitchRoughnessTexture(),
+      roughness: 1.0,
+      metalness: 0.42,
     });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - cr * 2 + 1.5, depth + 1.5), floorMat);
     floor.rotation.x = -Math.PI / 2;
@@ -495,7 +641,12 @@ export class Renderer3D {
 
       const padRing = new THREE.Mesh(
         new THREE.RingGeometry(0.58, 0.86, 6),
-        new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(col).multiplyScalar(1.6),
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.92,
+        })
       );
       padRing.rotation.x = -Math.PI / 2;
       padRing.position.set(px, 0.07, 0);
@@ -503,26 +654,21 @@ export class Renderer3D {
       this.boostPadRings.push(padRing);
     }
 
-    const ceilMat = new THREE.MeshStandardMaterial({
-      color: '#1b1140',
-      roughness: 0.25,
-      metalness: 0.72,
-      transparent: true,
-      opacity: 0.45,
-    });
+    // #16: Ball-reactive Holographic Hex Cage Ceiling!
+    const ceilMat = createHexCageMaterial('#130b33', '#7c3aed', 0.42, this.hexSharedUniforms);
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - cr * 2 + 1.5, depth), ceilMat);
     ceil.rotation.x = Math.PI / 2;
     ceil.position.set(0, h, 0);
     this.scene.add(ceil);
 
-    // Curved corner ramps
-    const cornerSpecs: [number, number, number, string][] = [
-      [-hw + cr, cr, Math.PI, '#0b3259'],
-      [hw - cr, cr, Math.PI * 1.5, '#542116'],
-      [hw - cr, h - cr, 0, '#44164a'],
-      [-hw + cr, h - cr, Math.PI * 0.5, '#192a63'],
+    // #16: Ball-reactive Holographic Hex Cage Curved Corner Ramps!
+    const cornerSpecs: [number, number, number, string, string][] = [
+      [-hw + cr, cr, Math.PI, '#082545', '#00f0ff'],
+      [hw - cr, cr, Math.PI * 1.5, '#3b150e', '#ff6a00'],
+      [hw - cr, h - cr, 0, '#301038', '#ff2a9d'],
+      [-hw + cr, h - cr, Math.PI * 0.5, '#111f4f', '#00f0ff'],
     ];
-    for (const [cx, cy, startAng, tintHex] of cornerSpecs) {
+    for (const [cx, cy, startAng, baseHex, accentHex] of cornerSpecs) {
       const segs = 14;
       const geo = new THREE.BufferGeometry();
       const verts: number[] = [];
@@ -540,24 +686,22 @@ export class Renderer3D {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
       geo.setIndex(indices);
       geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({ color: tintHex, roughness: 0.25, metalness: 0.65, side: THREE.DoubleSide })
-      );
+      const mesh = new THREE.Mesh(geo, createHexCageMaterial(baseHex, accentHex, 0.94, this.hexSharedUniforms));
       mesh.receiveShadow = true;
       this.scene.add(mesh);
     }
 
-    // Side walls
+    // #16: Ball-reactive Holographic Hex Cage Side Walls!
     const lowerWallH = ARENA.GOAL_BOTTOM - cr;
     const upperWallH = h - cr - ARENA.GOAL_TOP;
     for (const side of [-1, 1]) {
       const wx = side * hw;
-      const wMat = new THREE.MeshStandardMaterial({
-        color: side < 0 ? '#0d2b4e' : '#4a1e18',
-        roughness: 0.28,
-        metalness: 0.65,
-      });
+      const wMat = createHexCageMaterial(
+        side < 0 ? '#09203d' : '#3a1510',
+        side < 0 ? '#00f0ff' : '#ff6a00',
+        0.95,
+        this.hexSharedUniforms
+      );
       if (lowerWallH > 0.05) {
         const low = new THREE.Mesh(new THREE.BoxGeometry(0.4, lowerWallH, depth), wMat);
         low.position.set(wx + side * 0.2, cr + lowerWallH * 0.5, 0);
@@ -570,11 +714,11 @@ export class Renderer3D {
       }
     }
 
-    // Steel structural ribs with neon magenta/cyan/orange strips
+    // Steel structural ribs with HDR neon strips (trigger crisp selective bloom!)
     const ribMat = new THREE.MeshStandardMaterial({ color: '#1f2347', metalness: 0.85, roughness: 0.22 });
     for (let rx = -16; rx <= 16; rx += 8) {
       const ledColor = rx < 0 ? '#00f0ff' : rx > 0 ? '#ff6a00' : '#ff2a9d';
-      const ledMat = new THREE.MeshBasicMaterial({ color: ledColor });
+      const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ledColor).multiplyScalar(1.65) });
       const topBeam = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.32, depth + 0.6), ribMat);
       topBeam.position.set(rx, h + 0.18, 0);
       this.scene.add(topBeam);
@@ -586,8 +730,8 @@ export class Renderer3D {
       this.scene.add(backPillar);
     }
 
-    this.blueGoalBarrierMat = this.buildGoal(-1, '#00f0ff', depth * 0.82);
-    this.orangeGoalBarrierMat = this.buildGoal(1, '#ff6a00', depth * 0.82);
+    this.blueGoalFieldMat = this.buildGoal(-1, '#00f0ff', depth * 0.82);
+    this.orangeGoalFieldMat = this.buildGoal(1, '#ff6a00', depth * 0.82);
 
     this.buildTubeNeonRim(hw, h, cr, halfD - 0.1);
     this.buildTubeNeonRim(hw, h, cr, -halfD + 0.1);
@@ -596,11 +740,6 @@ export class Renderer3D {
     this.build67LordMascots(halfD);
   }
 
-  /**
-   * Builds Giant Animated 3D LAVATRICE (washing machine mascot!) on the left deck,
-   * Giant Judgmental NEW FRIDGE + cheering REBEL BROCCOLI on the right deck,
-   * and glowing 67LORD stadium sponsor billboards!
-   */
   private build67LordMascots(halfD: number): void {
     // --- 1. GIANT LAVATRICE (Left Stadium Deck) ---
     const lav = this.lavatriceGroup;
@@ -610,23 +749,19 @@ export class Renderer3D {
     const whiteGloss = new THREE.MeshPhysicalMaterial({ color: '#f1f5f9', metalness: 0.25, roughness: 0.15, clearcoat: 1.0 });
     const chrome = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.92, roughness: 0.14 });
     const darkPanel = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.6, roughness: 0.3 });
-    const cyanGlow = new THREE.MeshBasicMaterial({ color: '#00f0ff' });
-    const pinkGlow = new THREE.MeshBasicMaterial({ color: '#ff2a9d' });
+    const cyanGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color('#00f0ff').multiplyScalar(1.7) });
+    const pinkGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff2a9d').multiplyScalar(1.7) });
 
-    // Washing machine cabinet
     const body = new THREE.Mesh(new THREE.BoxGeometry(5.6, 7.2, 4.2), whiteGloss);
     lav.add(body);
-    // Top control console strip
     const consoleStrip = new THREE.Mesh(new THREE.BoxGeometry(5.7, 1.3, 4.3), darkPanel);
     consoleStrip.position.set(0, 2.75, 0.05);
     lav.add(consoleStrip);
-    // Dial & LED status dots
     const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 14), chrome);
     dial.rotation.x = Math.PI / 2;
     dial.position.set(0, 2.75, 2.25);
     lav.add(dial);
 
-    // Expressive cartoon glowing eyes on console!
     for (const ex of [-1.45, 1.45]) {
       const eyeWhite = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
       eyeWhite.position.set(ex, 2.85, 2.22);
@@ -636,14 +771,12 @@ export class Renderer3D {
       lav.add(pupil);
     }
 
-    // Chrome porthole bezel + Spinning Neon Glass Drum!
     const bezel = new THREE.Mesh(new THREE.TorusGeometry(1.95, 0.32, 12, 28), chrome);
     bezel.position.set(0, -0.5, 2.15);
     lav.add(bezel);
 
     const drum = new THREE.Group();
     drum.position.set(0, -0.5, 2.08);
-    // Swirl canvas texture inside glass drum!
     const dc = document.createElement('canvas');
     dc.width = 256; dc.height = 256;
     const dctx = dc.getContext('2d')!;
@@ -672,11 +805,10 @@ export class Renderer3D {
     this.lavatriceDrum = drum;
     lav.add(drum);
 
-    // Floating Neon "LAVATRICE" crown sign above mascot
     lav.add(this.createSponsorBoard('LAVATRICE', '67LORD SPIN KING', '#00f0ff', '#071b33', 6.4, 1.75, 0, 4.9, 0.5));
     this.scene.add(lav);
 
-    // --- 2. GIANT JUDGMENTAL NEW FRIDGE + REBEL BROCCOLI (Right Stadium Deck) ---
+    // --- 2. GIANT JUDGMENTAL NEW FRIDGE + REBEL BROCCOLI ---
     const fridge = this.fridgeGroup;
     fridge.position.set(15.8, 5.2, -halfD - 6.0);
     fridge.rotation.y = -0.26;
@@ -684,7 +816,6 @@ export class Renderer3D {
     const steel = new THREE.MeshPhysicalMaterial({ color: '#94a3b8', metalness: 0.85, roughness: 0.2, clearcoat: 0.8 });
     const fBody = new THREE.Mesh(new THREE.BoxGeometry(4.8, 8.2, 3.6), steel);
     fridge.add(fBody);
-    // Double-door split seam & metallic handles
     const seam = new THREE.Mesh(new THREE.BoxGeometry(0.12, 8.0, 0.12), darkPanel);
     seam.position.set(0, 0, 1.82);
     fridge.add(seam);
@@ -693,7 +824,6 @@ export class Renderer3D {
       handle.position.set(hx, 0.4, 1.95);
       fridge.add(handle);
     }
-    // Glowing Water/Ice Dispenser
     const disp = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 0.2), darkPanel);
     disp.position.set(-1.25, 0.2, 1.84);
     fridge.add(disp);
@@ -701,20 +831,18 @@ export class Renderer3D {
     dispGlow.position.set(-1.25, 0.8, 1.86);
     fridge.add(dispGlow);
 
-    // Judgmental furrowed eyebrows + glowing eyes (Fridge Civil War!)
     for (const side of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.2), pinkGlow);
       eye.position.set(side * 1.15, 2.5, 1.86);
       fridge.add(eye);
       const brow = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.22, 0.24), darkPanel);
       brow.position.set(side * 1.12, 2.95, 1.9);
-      brow.rotation.z = side * -0.22; // judgmental slant!
+      brow.rotation.z = side * -0.22;
       fridge.add(brow);
     }
     fridge.add(this.createSponsorBoard('NEW FRIDGE', 'FRIDGE CIVIL WAR S2', '#ff6a00', '#2b1008', 6.4, 1.75, 0, 5.4, 0.4));
     this.scene.add(fridge);
 
-    // Tiny cheering REBEL BROCCOLI beside the fridge!
     const broc = this.broccoliGroup;
     broc.position.set(11.6, 2.6, -halfD - 5.2);
     const stalk = new THREE.Mesh(
@@ -728,7 +856,6 @@ export class Renderer3D {
       puff.position.set(bx, by, bz);
       broc.add(puff);
     }
-    // Red rebel headband!
     const band = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.12, 6, 16), new THREE.MeshBasicMaterial({ color: '#ff2442' }));
     band.rotation.x = Math.PI / 2;
     band.position.set(0, 0.62, 0);
@@ -779,7 +906,7 @@ export class Renderer3D {
     return mesh;
   }
 
-  private buildGoal(side: -1 | 1, colorHex: string, goalZDepth: number): THREE.MeshBasicMaterial {
+  private buildGoal(side: -1 | 1, colorHex: string, goalZDepth: number): THREE.ShaderMaterial {
     const hw = ARENA.HALF_W;
     const gBot = ARENA.GOAL_BOTTOM;
     const gTop = ARENA.GOAL_TOP;
@@ -790,7 +917,7 @@ export class Renderer3D {
     const neonMat = new THREE.MeshStandardMaterial({
       color: colorHex,
       emissive: colorHex,
-      emissiveIntensity: 3.2,
+      emissiveIntensity: 3.4,
       roughness: 0.15,
       metalness: 0.5,
     });
@@ -823,43 +950,19 @@ export class Renderer3D {
     gCeil.position.set(side * (hw + gD * 0.5), gTop + 0.14, 0);
     group.add(gCeil);
 
-    const barrierMat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.3,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const backNet = new THREE.Mesh(new THREE.PlaneGeometry(goalZDepth, gH), barrierMat);
+    // #18: Rippling Honeycomb Energy-Field Goal Nets!
+    const fieldMat = createGoalFieldMaterial(colorHex);
+    const backNet = new THREE.Mesh(new THREE.PlaneGeometry(goalZDepth, gH), fieldMat);
     backNet.rotation.y = Math.PI / 2;
     backNet.position.set(side * (hw + gD), gBot + gH * 0.5, 0);
     group.add(backNet);
 
-    const sideNet = new THREE.Mesh(new THREE.PlaneGeometry(gD, gH), barrierMat);
+    const sideNet = new THREE.Mesh(new THREE.PlaneGeometry(gD, gH), fieldMat);
     sideNet.position.set(side * (hw + gD * 0.5), gBot + gH * 0.5, -goalZDepth * 0.5);
     group.add(sideNet);
 
-    const gridPts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 7; i++) {
-      const y = gBot + (i / 7) * gH;
-      gridPts.push(new THREE.Vector3(side * (hw + gD - 0.04), y, -goalZDepth * 0.5));
-      gridPts.push(new THREE.Vector3(side * (hw + gD - 0.04), y, goalZDepth * 0.5));
-    }
-    for (let j = 0; j <= 6; j++) {
-      const z = -goalZDepth * 0.5 + (j / 6) * goalZDepth;
-      gridPts.push(new THREE.Vector3(side * (hw + gD - 0.04), gBot, z));
-      gridPts.push(new THREE.Vector3(side * (hw + gD - 0.04), gTop, z));
-    }
-    group.add(
-      new THREE.LineSegments(
-        new THREE.BufferGeometry().setFromPoints(gridPts),
-        new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 })
-      )
-    );
-
     this.scene.add(group);
-    return barrierMat;
+    return fieldMat;
   }
 
   private buildTubeNeonRim(hw: number, h: number, cr: number, z: number): void {
@@ -904,16 +1007,18 @@ export class Renderer3D {
   private addNeonTube(points: THREE.Vector3[], colorHex: string): void {
     const curve = new THREE.CatmullRomCurve3(points);
     const geo = new THREE.TubeGeometry(curve, 24, 0.12, 6, false);
-    this.scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colorHex })));
+    this.scene.add(
+      new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(colorHex).multiplyScalar(1.75) }))
+    );
   }
 
   private buildStadiumBackdrop(hw: number, h: number, halfD: number): void {
     const stadium = new THREE.Group();
 
     const standMat = new THREE.MeshStandardMaterial({ color: '#131338', roughness: 0.5, metalness: 0.52 });
-    const blueStripMat = new THREE.MeshBasicMaterial({ color: '#00f0ff' });
-    const orangeStripMat = new THREE.MeshBasicMaterial({ color: '#ff6a00' });
-    const magentaStripMat = new THREE.MeshBasicMaterial({ color: '#ff2a9d' });
+    const blueStripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#00f0ff').multiplyScalar(1.6) });
+    const orangeStripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff6a00').multiplyScalar(1.6) });
+    const magentaStripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff2a9d').multiplyScalar(1.6) });
 
     for (let tier = 0; tier < 4; tier++) {
       const y = 2.2 + tier * 4.4;
@@ -931,7 +1036,6 @@ export class Renderer3D {
       stadium.add(rightLed);
     }
 
-    // Animated Instanced Stadium Crowd Light-Sticks
     const crowdGeo = new THREE.SphereGeometry(0.26, 6, 5);
     const crowdMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
     this.crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, CROWD_COUNT);
@@ -953,9 +1057,8 @@ export class Renderer3D {
     }
     stadium.add(this.crowdMesh);
 
-    // Floodlight Pylons + Volumetric Cones
     const pylonMat = new THREE.MeshStandardMaterial({ color: '#1e1b4b', metalness: 0.8, roughness: 0.25 });
-    const lampMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff' });
+    const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#f0f9ff').multiplyScalar(1.8) });
     const beamGeo = new THREE.ConeGeometry(8.8, 36, 16, 1, true);
     beamGeo.translate(0, -18, 0);
 
@@ -973,7 +1076,7 @@ export class Renderer3D {
           map: this.glowTex,
           color: sx < 0 ? '#00f0ff' : '#ff8c42',
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.68,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
@@ -1000,7 +1103,6 @@ export class Renderer3D {
       this.spotlights.push(beam);
     }
 
-    // Live 3D Jumbotron
     this.jumbotronCanvas = document.createElement('canvas');
     this.jumbotronCanvas.width = 512;
     this.jumbotronCanvas.height = 192;
@@ -1023,7 +1125,6 @@ export class Renderer3D {
     jumboScreen.position.set(0, h * 0.62, -halfD - 12.15);
     stadium.add(jumboScreen);
 
-    // Cyberpunk Skyline Towers
     const towerMat = new THREE.MeshStandardMaterial({ color: '#120d36', roughness: 0.55, metalness: 0.5 });
     for (let i = -9; i <= 9; i++) {
       const th = 16 + ((Math.abs(i * 37) % 21) * 1.45);
@@ -1090,20 +1191,42 @@ export class Renderer3D {
     this.jumbotronTex.needsUpdate = true;
   }
 
+  /**
+   * #5: Brushed radial metallic Garage Turntable + sweeping showcase spotlight!
+   */
   private buildShowcaseTurntable(): void {
+    const { map, roughnessMap } = createTurntableTextures();
+
+    const sideMat = new THREE.MeshStandardMaterial({ color: '#10122c', metalness: 0.85, roughness: 0.28 });
+    const topMat = new THREE.MeshPhysicalMaterial({
+      map,
+      roughnessMap,
+      roughness: 1.0,
+      metalness: 0.72,
+      clearcoat: 0.6,
+      clearcoatRoughness: 0.22,
+    });
     const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 3.7, 0.28, 36),
-      new THREE.MeshStandardMaterial({ color: '#141236', metalness: 0.88, roughness: 0.16 })
+      new THREE.CylinderGeometry(3.25, 3.75, 0.28, 48),
+      [sideMat, topMat, sideMat]
     );
     pad.position.set(0, 0.14, 0);
     pad.receiveShadow = true;
     this.showcaseGroup.add(pad);
 
-    this.showcaseRingMat = new THREE.MeshBasicMaterial({ color: '#00f0ff' });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.32, 0.08, 12, 56), this.showcaseRingMat);
+    this.showcaseRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#00f0ff').multiplyScalar(1.85) });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.32, 0.08, 12, 64), this.showcaseRingMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.set(0, 0.29, 0);
     this.showcaseGroup.add(ring);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.55, 0.028, 8, 48),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff2a9d').multiplyScalar(1.5) })
+    );
+    innerRing.rotation.x = Math.PI / 2;
+    innerRing.position.set(0, 0.285, 0);
+    this.showcaseGroup.add(innerRing);
 
     const halo = new THREE.Mesh(
       new THREE.PlaneGeometry(11.5, 11.5),
@@ -1111,7 +1234,7 @@ export class Renderer3D {
         map: this.glowTex,
         color: '#ff2a9d',
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.34,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -1119,6 +1242,11 @@ export class Renderer3D {
     halo.rotation.x = -Math.PI / 2;
     halo.position.y = 0.03;
     this.showcaseGroup.add(halo);
+
+    // Sweeping garage showcase key/rim light so metallic paint & matte vinyl contrast shimmers!
+    this.showcaseKeyLight = new THREE.PointLight('#7dd3fc', 24, 16, 1.4);
+    this.showcaseKeyLight.position.set(4.2, 4.4, 4.5);
+    this.showcaseGroup.add(this.showcaseKeyLight);
   }
 
   private createShadowBlob(radius: number): THREE.Mesh {
@@ -1143,15 +1271,15 @@ export class Renderer3D {
 
   private preloadAssets(): void {
     this.loader.load(
-      'models/ball.glb',
+      'models/ball.glb?v=2',
       (gltf) => {
         this.ballTemplate = gltf.scene;
         this.attachBallModel();
       },
       undefined,
       () => {
-        const geo = new THREE.IcosahedronGeometry(PHYSICS.BALL_RADIUS, 1);
-        const mat = new THREE.MeshPhysicalMaterial({ color: '#e2e8f0', metalness: 0.65, roughness: 0.2, clearcoat: 1.0, flatShading: true });
+        const geo = new THREE.IcosahedronGeometry(PHYSICS.BALL_RADIUS, 2);
+        const mat = new THREE.MeshPhysicalMaterial({ color: '#e2e8f0', metalness: 0.68, roughness: 0.2, clearcoat: 1.0 });
         this.ballMeshGroup.add(new THREE.Mesh(geo, mat));
       }
     );
@@ -1161,28 +1289,37 @@ export class Renderer3D {
     }
   }
 
+  /**
+   * #11: Mounts the upgraded beveled hex-panel soccer energy ball + rotating equatorial plasma ring!
+   */
   private attachBallModel(): void {
     if (!this.ballTemplate) return;
     this.ballMeshGroup.clear();
+    this.ballRing = null;
     const clone = this.ballTemplate.clone(true);
     clone.scale.setScalar(PHYSICS.BALL_RADIUS);
     clone.traverse((child) => {
+      if (child.name.toLowerCase().includes('ring') || child.name.toLowerCase().includes('torus')) {
+        this.ballRing = child;
+      }
       if ((child as THREE.Mesh).isMesh) {
         const m = child as THREE.Mesh;
         m.castShadow = true;
         const upgrade = (orig: THREE.Material): THREE.Material => {
           const mat = orig.clone() as THREE.MeshStandardMaterial;
           if (mat.name.includes('BallGlow')) {
+            mat.emissiveIntensity = 4.2;
             this.ballCoreMat = mat;
             return mat;
           }
+          const isDark = mat.name.includes('Dark');
           return new THREE.MeshPhysicalMaterial({
-            color: mat.color,
-            metalness: 0.68,
-            roughness: 0.2,
-            clearcoat: 1.0,
+            color: isDark ? '#14192b' : '#e4edf8',
+            metalness: isDark ? 0.82 : 0.68,
+            roughness: isDark ? 0.26 : 0.18,
+            clearcoat: 0.92,
             clearcoatRoughness: 0.08,
-            flatShading: true,
+            flatShading: false,
           });
         };
         if (Array.isArray(m.material)) {
@@ -1237,47 +1374,43 @@ export class Renderer3D {
     bodyPivot.add(modelOffset);
     root.add(bodyPivot);
 
-    const outerGeo = new THREE.ConeGeometry(0.22, 1.65, 8);
-    outerGeo.rotateZ(Math.PI / 2);
-    outerGeo.translate(-0.82, 0, 0);
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: cosmetics.boostColor,
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    // #12: Volumetric scrolling-noise plasma Boost Plumes!
+    const plumeGeo = new THREE.CylinderGeometry(0.24, 0.03, 1.85, 14, 1, true);
+    plumeGeo.rotateZ(-Math.PI / 2);
+    plumeGeo.translate(-0.92, 0, 0);
+    const flameMat = createBoostPlumeMaterial(cosmetics.boostColor, this.sharedTime);
 
-    const coreGeo = new THREE.ConeGeometry(0.12, 1.0, 8);
-    coreGeo.rotateZ(Math.PI / 2);
-    coreGeo.translate(-0.5, 0, 0);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 0.96,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-
-    const flameOuterL = new THREE.Mesh(outerGeo, outerMat);
-    flameOuterL.position.set(-1.26, 0.42, 0.24);
+    const flameOuterL = new THREE.Mesh(plumeGeo, flameMat);
+    flameOuterL.position.set(-1.24, 0.42, 0.24);
     flameOuterL.visible = false;
     modelOffset.add(flameOuterL);
 
-    const flameOuterR = new THREE.Mesh(outerGeo, outerMat);
-    flameOuterR.position.set(-1.26, 0.42, -0.24);
+    const flameOuterR = new THREE.Mesh(plumeGeo, flameMat);
+    flameOuterR.position.set(-1.24, 0.42, -0.24);
     flameOuterR.visible = false;
     modelOffset.add(flameOuterR);
 
-    const flameCoreL = new THREE.Mesh(coreGeo, coreMat);
-    flameCoreL.position.set(-1.26, 0.42, 0.24);
-    flameCoreL.visible = false;
-    modelOffset.add(flameCoreL);
-
-    const flameCoreR = new THREE.Mesh(coreGeo, coreMat);
-    flameCoreR.position.set(-1.26, 0.42, -0.24);
-    flameCoreR.visible = false;
-    modelOffset.add(flameCoreR);
+    // #12: 3D Tapered Boost Ribbon Trail behind each car (zero per-frame allocs!)
+    const boostRibbonGeo = new THREE.BufferGeometry();
+    const rPos = new Float32Array(CAR_TRAIL_SEGMENTS * 2 * 3);
+    const rIdx: number[] = [];
+    for (let i = 0; i < CAR_TRAIL_SEGMENTS - 1; i++) {
+      const a = i * 2;
+      rIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    boostRibbonGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+    boostRibbonGeo.setIndex(rIdx);
+    const boostRibbonMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(cosmetics.boostColor).multiplyScalar(1.4),
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const boostRibbonMesh = new THREE.Mesh(boostRibbonGeo, boostRibbonMat);
+    boostRibbonMesh.frustumCulled = false;
+    if (addShadow) this.scene.add(boostRibbonMesh);
 
     const underglow = new THREE.Mesh(
       new THREE.PlaneGeometry(2.9, 1.8),
@@ -1297,7 +1430,7 @@ export class Renderer3D {
     const flipRing = new THREE.Mesh(
       new THREE.RingGeometry(0.86, 1.04, 24),
       new THREE.MeshBasicMaterial({
-        color: team === 'blue' ? '#00f0ff' : '#ff8c00',
+        color: new THREE.Color(team === 'blue' ? '#00f0ff' : '#ff8c00').multiplyScalar(1.5),
         transparent: true,
         opacity: 0.68,
         side: THREE.DoubleSide,
@@ -1352,8 +1485,12 @@ export class Renderer3D {
       thrusterMat: null,
       flameOuterL,
       flameOuterR,
-      flameCoreL,
-      flameCoreR,
+      flameMat,
+      boostRibbonMesh,
+      boostRibbonGeo,
+      boostRibbonMat,
+      boostRibbonXY: new Float32Array(CAR_TRAIL_SEGMENTS * 2),
+      boostRibbonActive: 0,
       underglow,
       flipRing,
       sonicCone,
@@ -1432,17 +1569,15 @@ export class Renderer3D {
 
     vis.modelOffset.position.y = -PHYSICS.CAR_GROUND_R - entry.minY;
 
-    // Position boost flames slightly higher on lifted Mega Hummer & Hex Crawler!
     const flameY = modelId === 'mega-hummer' || modelId === 'hex-crawler' ? 0.68 : 0.36;
     vis.flameOuterL.position.y = flameY;
     vis.flameOuterR.position.y = flameY;
-    vis.flameCoreL.position.y = flameY;
-    vis.flameCoreR.position.y = flameY;
 
     const clone = entry.scene.clone(true);
     const paintColor = new THREE.Color(paintHex);
     const boostColor = new THREE.Color(boostHex);
-    const wrapTex = getCarWrapTexture(wrapId, paintHex);
+    // #6: Paired Color + Roughness maps (gloss metallic paint vs matte carbon vinyl & foil decals!)
+    const wrapMaps = getCarWrapMaps(wrapId, paintHex);
 
     clone.traverse((child) => {
       if (child.name.includes('wheel_front')) vis.wheelFront = child;
@@ -1460,24 +1595,24 @@ export class Renderer3D {
           if (std.name.includes('CarPaint_Primary')) {
             return new THREE.MeshPhysicalMaterial({
               name: std.name,
-              color: wrapTex ? new THREE.Color('#ffffff') : paintColor,
-              map: wrapTex,
-              metalness: wrapTex ? 0.36 : 0.52,
-              roughness: 0.25,
+              color: wrapMaps ? new THREE.Color('#ffffff') : paintColor,
+              map: wrapMaps ? wrapMaps.map : null,
+              roughnessMap: wrapMaps ? wrapMaps.roughnessMap : null,
+              metalness: wrapMaps ? 0.42 : 0.56,
+              roughness: wrapMaps ? 1.0 : 0.24,
               clearcoat: 0.85,
               clearcoatRoughness: 0.14,
               flatShading: false,
             });
           }
           if (std.name.includes('CarGlass')) {
-            // Dielectric smoked dark tinted automotive glass (NOT metal chrome!)
             return new THREE.MeshPhysicalMaterial({
               name: std.name,
               color: new THREE.Color('#070b14'),
               metalness: 0.06,
               roughness: 0.06,
               clearcoat: 1.0,
-              clearcoatRoughness: 0.05,
+              clearcoatRoughness: 0.04,
               flatShading: false,
             });
           }
@@ -1512,16 +1647,28 @@ export class Renderer3D {
             return new THREE.MeshStandardMaterial({
               name: std.name,
               color: new THREE.Color('#dce3ee'),
-              metalness: 0.88,
-              roughness: 0.2,
+              metalness: 0.90,
+              roughness: 0.18,
               flatShading: false,
             });
+          }
+          if (std.name.includes('CarHeadlight')) {
+            const m = std.clone();
+            m.emissive.set('#f8fafc');
+            m.emissiveIntensity = 1.45;
+            return m;
+          }
+          if (std.name.includes('CarTaillight')) {
+            const m = std.clone();
+            m.emissive.set('#ff1a3c');
+            m.emissiveIntensity = 1.85;
+            return m;
           }
           if (std.name.includes('CarThrusterGlow')) {
             const m = std.clone();
             m.color.copy(boostColor);
             m.emissive.copy(boostColor);
-            m.emissiveIntensity = 2.8;
+            m.emissiveIntensity = 3.0;
             vis.thrusterMat = m;
             return m;
           }
@@ -1536,7 +1683,8 @@ export class Renderer3D {
       }
     });
 
-    (vis.flameOuterL.material as THREE.MeshBasicMaterial).color.copy(boostColor);
+    vis.flameMat.uniforms.uColor.value.copy(boostColor);
+    vis.boostRibbonMat.color.copy(boostColor).multiplyScalar(1.4);
     (vis.underglow.material as THREE.MeshBasicMaterial).color.copy(paintColor);
     vis.boostLight.color.copy(boostColor);
 
@@ -1546,15 +1694,25 @@ export class Renderer3D {
 
   setMode(mode: 'showcase' | 'match', cosmetics?: CarCosmetics): void {
     this.mode = mode;
+    this.updateShadowFrustum(mode);
     this.showcaseGroup.visible = mode === 'showcase';
     this.ballRoot.visible = mode === 'match';
     this.ballShadow.visible = mode === 'match';
     this.ballTrailMesh.visible = mode === 'match';
+    if (mode === 'showcase') {
+      this.ballTrailInit = false;
+      this.speedLinesMesh.visible = false;
+      this.speedLineIntensity = 0;
+      this.currentFov = 42;
+      this.camera.fov = 42;
+      this.camera.updateProjectionMatrix();
+    }
 
     for (const vis of this.carVisuals.values()) {
       vis.root.visible = mode === 'match';
       vis.shadowBlob.visible = mode === 'match';
       vis.nameSprite.visible = mode === 'match';
+      vis.boostRibbonMesh.visible = mode === 'match';
     }
 
     if (mode === 'showcase' && cosmetics) {
@@ -1583,7 +1741,7 @@ export class Renderer3D {
       this.mountCarModel(this.showcaseCarVisual, cosmetics.modelId, cosmetics.paintHex, cosmetics.boostColor, wrapId);
     }
     if (this.showcaseRingMat) {
-      this.showcaseRingMat.color.set(cosmetics.paintHex);
+      this.showcaseRingMat.color.set(cosmetics.paintHex).multiplyScalar(1.85);
     }
   }
 
@@ -1600,34 +1758,39 @@ export class Renderer3D {
             : evt.team === 'blue'
             ? '#00f0ff'
             : '#ff7b00';
-        const count = evt.shotType && evt.shotType !== 'normal' ? 36 : 16;
-        this.spawnBurst(evt.x, evt.y, 0, col, count, 12 + (evt.power ?? 0.5) * 11);
+        const count = evt.shotType && evt.shotType !== 'normal' ? 40 : 18;
+        this.spawnBurst(evt.x, evt.y, 0, col, count, 13 + (evt.power ?? 0.5) * 12, 2.8);
         if (evt.shotType && evt.shotType !== 'normal') {
-          this.spawnShockwave(evt.x, evt.y, 0, col, 5.4, 0.36);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
+          this.spawnShockwave(evt.x, evt.y, 0, col, 5.8, 0.36);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.5);
           this.crowdExcitement = Math.max(this.crowdExcitement, 0.55);
         } else {
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.16 * (evt.power ?? 0.5));
         }
       } else if (evt.type === 'flip_reset' && evt.x !== undefined && evt.y !== undefined) {
         this.spawnShockwave(evt.x, evt.y, 0, '#00f5ff', 3.8, 0.34);
-        this.spawnBurst(evt.x, evt.y, 0, '#00f5ff', 24, 10);
+        this.spawnBurst(evt.x, evt.y, 0, '#00f5ff', 24, 11, 2.6);
       } else if (evt.type === 'dodge' && evt.x !== undefined && evt.y !== undefined) {
-        this.spawnBurst(evt.x, evt.y, 0, '#ffffff', 12, 7.5);
+        this.spawnBurst(evt.x, evt.y, 0, '#ffffff', 12, 8, 2.2);
       } else if (evt.type === 'goal' && evt.x !== undefined && evt.y !== undefined) {
         const primary = evt.team === 'blue' ? '#00f0ff' : '#ff6a00';
         const secondary = evt.team === 'blue' ? '#ff2a9d' : '#ffd000';
         this.spawnShockwave(evt.x, evt.y, 0, primary, 20.0, 0.9);
         this.spawnShockwave(evt.x, evt.y, 0, secondary, 13.5, 0.65);
-        this.spawnBurst(evt.x, evt.y, 0, primary, 120, 26);
-        this.spawnBurst(evt.x, evt.y, 0, secondary, 85, 21);
-        this.shakeIntensity = 1.55;
+        this.spawnBurst(evt.x, evt.y, 0, primary, 125, 28, 3.4);
+        this.spawnBurst(evt.x, evt.y, 0, secondary, 90, 22, 3.0);
+        this.shakeIntensity = 1.6;
         this.crowdExcitement = 1.0;
+
+        // #18: Trigger rippling honeycomb goal net shockwave at exact impact spot!
+        const hitNet = evt.x < 0 ? this.blueGoalFieldMat : this.orangeGoalFieldMat;
+        hitNet.uniforms.uImpactPos.value.set(evt.x, evt.y, 0);
+        hitNet.uniforms.uImpactAge.value = 0.0;
       }
     }
   }
 
-  private spawnBurst(x: number, y: number, z: number, hex: string, count: number, speed: number): void {
+  private spawnBurst(x: number, y: number, z: number, hex: string, count: number, speed: number, stretch = 2.4): void {
     const col = this.tmpColor.set(hex);
     let spawned = 0;
     for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
@@ -1643,9 +1806,12 @@ export class Renderer3D {
         p.vz = Math.sin(el) * sp * 0.7;
         p.maxLife = 0.26 + Math.random() * 0.48;
         p.life = p.maxLife;
-        p.size = 0.72 + Math.random() * 1.3;
-        p.r = col.r; p.g = col.g; p.b = col.b;
+        p.size = 0.68 + Math.random() * 1.15;
+        p.r = Math.min(2.2, col.r * 1.55);
+        p.g = Math.min(2.2, col.g * 1.55);
+        p.b = Math.min(2.2, col.b * 1.55);
         p.gravity = -12.0;
+        p.stretch = stretch;
         spawned++;
       }
     }
@@ -1660,51 +1826,54 @@ export class Renderer3D {
         const p = this.particles[i];
         if (!p.active) {
           p.active = true;
-          p.x = car.x + backX + (Math.random() - 0.5) * 0.18;
-          p.y = car.y + backY + (Math.random() - 0.5) * 0.18;
+          p.x = car.x + backX + (Math.random() - 0.5) * 0.16;
+          p.y = car.y + backY + (Math.random() - 0.5) * 0.16;
           p.z = (k === 0 ? 0.24 : -0.24) + (Math.random() - 0.5) * 0.1;
-          p.vx = car.vx * 0.22 + backX * (6.5 + Math.random() * 5.5) + (Math.random() - 0.5) * 1.8;
-          p.vy = car.vy * 0.22 + backY * (6.5 + Math.random() * 5.5) + (Math.random() - 0.5) * 1.8;
-          p.vz = (Math.random() - 0.5) * 1.4;
-          p.maxLife = 0.2 + Math.random() * 0.18;
+          p.vx = car.vx * 0.2 + backX * (7.5 + Math.random() * 6.0) + (Math.random() - 0.5) * 1.6;
+          p.vy = car.vy * 0.2 + backY * (7.5 + Math.random() * 6.0) + (Math.random() - 0.5) * 1.6;
+          p.vz = (Math.random() - 0.5) * 1.2;
+          p.maxLife = 0.18 + Math.random() * 0.16;
           p.life = p.maxLife;
-          p.size = 0.75 + Math.random() * 0.9;
-          p.r = Math.min(1, col.r + 0.18);
-          p.g = Math.min(1, col.g + 0.18);
-          p.b = Math.min(1, col.b + 0.18);
+          p.size = 0.65 + Math.random() * 0.8;
+          p.r = Math.min(2.0, (col.r + 0.16) * 1.45);
+          p.g = Math.min(2.0, (col.g + 0.16) * 1.45);
+          p.b = Math.min(2.0, (col.b + 0.16) * 1.45);
           p.gravity = 0;
+          p.stretch = 3.2;
           break;
         }
       }
     }
   }
 
+  /**
+   * #20: Acquires a pre-pooled shockwave ring (zero geometry/material allocations mid-match!).
+   */
   private spawnShockwave(x: number, y: number, z: number, hex: string, maxScale: number, maxLife: number): void {
-    const geo = new THREE.RingGeometry(0.7, 1.0, 32);
-    const mat = new THREE.MeshBasicMaterial({
-      color: hex,
-      transparent: true,
-      opacity: 0.95,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, y, z + 0.15);
-    this.scene.add(mesh);
-    this.shockwaves.push({ mesh, life: maxLife, maxLife, maxScale });
+    let slot = this.shockwavePool.find((s) => !s.active);
+    if (!slot) {
+      // Recycle oldest shockwave if all 8 are busy
+      slot = this.shockwavePool.reduce((a, b) => (a.life < b.life ? a : b));
+    }
+    slot.active = true;
+    slot.life = maxLife;
+    slot.maxLife = maxLife;
+    slot.maxScale = maxScale;
+    slot.mat.color.set(hex).multiplyScalar(1.65);
+    slot.mat.opacity = 0.95;
+    slot.mesh.position.set(x, y, z + 0.15);
+    slot.mesh.scale.setScalar(0.5);
+    slot.mesh.visible = true;
   }
 
   private animateCrawlerLegs(vis: CarVisual, phase: number, airborne: boolean): void {
     if (!vis.legsA || !vis.legsB) return;
     if (airborne) {
-      // Tuck spider legs sleekly back when flying through the air!
       vis.legsA.rotation.z = -0.32;
       vis.legsB.rotation.z = -0.32;
       vis.legsA.position.y = 0.58;
       vis.legsB.position.y = 0.58;
     } else {
-      // Lively alternating 6-legged tripod scurrying gait!
       const s = Math.sin(phase * 2.4);
       vis.legsA.rotation.z = s * 0.24;
       vis.legsB.rotation.z = -s * 0.24;
@@ -1713,8 +1882,71 @@ export class Renderer3D {
     }
   }
 
+  /**
+   * #12: Updates a car's tapered 3D boost plasma ribbon using a pre-allocated Float32Array.
+   */
+  private updateCarBoostRibbon(vis: CarVisual, car: CarState, boosting: boolean, dt: number): void {
+    const arr = vis.boostRibbonXY;
+    const tailX = car.x - Math.cos(car.angle) * 1.42;
+    const tailY = car.y - Math.sin(car.angle) * 1.42;
+
+    if (boosting) {
+      if (vis.boostRibbonActive <= 0.01) {
+        for (let i = 0; i < CAR_TRAIL_SEGMENTS; i++) {
+          arr[i * 2] = tailX;
+          arr[i * 2 + 1] = tailY;
+        }
+      }
+      vis.boostRibbonActive = Math.min(1.0, vis.boostRibbonActive + dt * 9.0);
+    } else {
+      vis.boostRibbonActive = Math.max(0.0, vis.boostRibbonActive - dt * 5.5);
+    }
+
+    if (vis.boostRibbonActive <= 0.01) {
+      vis.boostRibbonMesh.visible = false;
+      return;
+    }
+
+    // Shift ring history forward (zero allocations!)
+    for (let i = CAR_TRAIL_SEGMENTS - 1; i > 0; i--) {
+      arr[i * 2] = arr[(i - 1) * 2];
+      arr[i * 2 + 1] = arr[(i - 1) * 2 + 1];
+    }
+    arr[0] = tailX;
+    arr[1] = tailY;
+
+    const posAttr = vis.boostRibbonGeo.getAttribute('position') as THREE.BufferAttribute;
+    const maxW = 0.42 * vis.boostRibbonActive;
+    for (let i = 0; i < CAR_TRAIL_SEGMENTS; i++) {
+      const px = arr[i * 2];
+      const py = arr[i * 2 + 1];
+      const nxIdx = Math.min(i + 1, CAR_TRAIL_SEGMENTS - 1);
+      const dx = px - arr[nxIdx * 2];
+      const dy = py - arr[nxIdx * 2 + 1];
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const taper = (1 - i / (CAR_TRAIL_SEGMENTS - 1)) * maxW;
+      posAttr.setXYZ(i * 2, px + nx * taper, py + ny * taper, -0.06);
+      posAttr.setXYZ(i * 2 + 1, px - nx * taper, py - ny * taper, -0.06);
+    }
+    posAttr.needsUpdate = true;
+    vis.boostRibbonMat.opacity = 0.56 * vis.boostRibbonActive;
+    vis.boostRibbonMesh.visible = true;
+  }
+
+  private renderFrame(): void {
+    if (this.quality === 'ultra') {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
   render(dt: number, state: MatchState | null, localPlayerId: string | null): void {
     this.clockSec += dt;
+    this.sharedTime.value = this.clockSec;
+    this.updateDynamicResolution(dt);
     this.updateStadiumAmbient(dt);
     this.updateParticles(dt);
     this.updateShockwaves(dt);
@@ -1727,15 +1959,20 @@ export class Renderer3D {
         if (this.showcaseCarVisual.wheelBack) this.showcaseCarVisual.wheelBack.rotation.z -= dt * 3.2;
         this.animateCrawlerLegs(this.showcaseCarVisual, this.clockSec * 2.8, false);
       }
-      this.camera.position.lerp(new THREE.Vector3(0.45, 2.38, 7.3), Math.min(1, dt * 5));
+      // #5: Orbiting garage highlight key light makes matte vs glossy wrap zones gleam!
+      if (this.showcaseKeyLight) {
+        const ka = this.clockSec * 0.65;
+        this.showcaseKeyLight.position.set(Math.cos(ka) * 5.2, 4.2 + Math.sin(ka * 1.4) * 0.6, Math.sin(ka) * 5.2 + 2.2);
+      }
+      this.camera.position.lerp(this.showcaseCamGoal, Math.min(1, dt * 5));
       this.camera.lookAt(0, 1.0, 0);
       this.updateJumbotron(0, 0, '67LORD ARENA');
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       return;
     }
 
     if (!state) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       return;
     }
 
@@ -1748,10 +1985,6 @@ export class Renderer3D {
         ? `OVERTIME +${mins}:${secs.toString().padStart(2, '0')}`
         : `67LORD ARENA • ${mins}:${secs.toString().padStart(2, '0')}`;
     this.updateJumbotron(state.scoreBlue, state.scoreOrange, sub);
-
-    const goalPulse = state.phase === 'goal' ? 0.55 + Math.sin(this.clockSec * 22) * 0.22 : 0.28;
-    this.blueGoalBarrierMat.opacity = state.lastScorerTeam === 'orange' ? goalPulse : 0.28;
-    this.orangeGoalBarrierMat.opacity = state.lastScorerTeam === 'blue' ? goalPulse : 0.28;
 
     const activeIds = new Set<string>();
     let focusCar: CarState | null = null;
@@ -1795,21 +2028,20 @@ export class Renderer3D {
       const boosting = car.isBoosting && state.phase !== 'countdown';
       vis.flameOuterL.visible = boosting;
       vis.flameOuterR.visible = boosting;
-      vis.flameCoreL.visible = boosting;
-      vis.flameCoreR.visible = boosting;
       if (boosting) {
-        const flicker = 0.85 + Math.random() * 0.65;
+        const flicker = 0.85 + Math.random() * 0.55;
         vis.flameOuterL.scale.set(flicker, 1.0, 1.0);
         vis.flameOuterR.scale.set(flicker, 1.0, 1.0);
-        vis.flameCoreL.scale.set(flicker * 0.9, 0.92, 0.92);
-        vis.flameCoreR.scale.set(flicker * 0.9, 0.92, 0.92);
+        vis.flameMat.uniforms.uIntensity.value = 1.05 + Math.random() * 0.25;
         vis.boostLight.intensity = 6.5;
-        if (vis.thrusterMat) vis.thrusterMat.emissiveIntensity = 6.8;
+        if (vis.thrusterMat) vis.thrusterMat.emissiveIntensity = 7.2;
         this.spawnBoostParticle(car);
       } else {
         vis.boostLight.intensity = 0;
-        if (vis.thrusterMat) vis.thrusterMat.emissiveIntensity = 2.0;
+        if (vis.thrusterMat) vis.thrusterMat.emissiveIntensity = 2.4;
       }
+
+      this.updateCarBoostRibbon(vis, car, boosting, dt);
 
       vis.flipRing.visible = !car.grounded && car.hasFlip;
       vis.sonicCone.visible = car.supersonic && state.phase === 'playing';
@@ -1826,20 +2058,26 @@ export class Renderer3D {
         this.scene.remove(vis.root);
         this.scene.remove(vis.shadowBlob);
         this.scene.remove(vis.nameSprite);
+        this.scene.remove(vis.boostRibbonMesh);
         this.carVisuals.delete(id);
       }
     }
 
-    this.syncBall(state.ball);
+    this.syncBall(state.ball, dt);
 
     if (!focusCar && state.cars.length > 0) focusCar = state.cars[0];
     this.updateMatchCamera(dt, state.ball, focusCar);
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   }
 
   private updateStadiumAmbient(dt: number): void {
-    // Animate LAVATRICE spinning drum & cheering bounce!
+    // Advance goal net ripple timers (#18)
+    this.blueGoalFieldMat.uniforms.uTime.value = this.clockSec;
+    this.orangeGoalFieldMat.uniforms.uTime.value = this.clockSec;
+    this.blueGoalFieldMat.uniforms.uImpactAge.value = Math.min(20, this.blueGoalFieldMat.uniforms.uImpactAge.value + dt);
+    this.orangeGoalFieldMat.uniforms.uImpactAge.value = Math.min(20, this.orangeGoalFieldMat.uniforms.uImpactAge.value + dt);
+
     const hype = this.crowdExcitement;
     if (this.lavatriceDrum) {
       this.lavatriceDrum.rotation.z -= dt * (3.2 + hype * 14.0);
@@ -1847,7 +2085,6 @@ export class Renderer3D {
     this.lavatriceGroup.position.y = 4.6 + Math.abs(Math.sin(this.clockSec * (2.6 + hype * 8.0))) * (0.32 + hype * 1.1);
     this.lavatriceGroup.rotation.z = Math.sin(this.clockSec * (2.2 + hype * 5.0)) * (0.04 + hype * 0.09);
 
-    // Animate JUDGMENTAL FRIDGE subtle sway & REBEL BROCCOLI jumping!
     this.fridgeGroup.position.y = 5.2 + Math.abs(Math.sin(this.clockSec * (1.8 + hype * 6.0) + 1.1)) * (0.18 + hype * 0.7);
     this.broccoliGroup.position.y = 2.6 + Math.abs(Math.sin(this.clockSec * (4.5 + hype * 10.0))) * (0.45 + hype * 1.2);
     this.broccoliGroup.rotation.y = this.clockSec * (1.5 + hype * 6.0);
@@ -1868,23 +2105,36 @@ export class Renderer3D {
     }
 
     this.crowdExcitement = Math.max(0, this.crowdExcitement - dt * 0.35);
-    const bounceAmp = 0.15 + this.crowdExcitement * 0.7;
-    const bounceFreq = 2.8 + this.crowdExcitement * 9.0;
-    for (let i = 0; i < this.crowdBasePos.length; i++) {
-      const c = this.crowdBasePos[i];
-      const dy = Math.abs(Math.sin(this.clockSec * bounceFreq + c.phase)) * bounceAmp;
-      this.dummy.position.set(c.x, c.y + dy, c.z);
-      const sc = 0.85 + Math.sin(this.clockSec * 3.5 + c.phase) * 0.2 + this.crowdExcitement * 0.35;
-      this.dummy.scale.setScalar(sc);
-      this.dummy.updateMatrix();
-      this.crowdMesh.setMatrixAt(i, this.dummy.matrix);
+
+    // #20: Throttle 300-instance crowd matrix writes to ~30 Hz (saves 75% CPU matrix work at 120 Hz!)
+    this.crowdAccum += dt;
+    if (this.crowdAccum >= 0.033) {
+      this.crowdAccum = 0;
+      const bounceAmp = 0.15 + this.crowdExcitement * 0.7;
+      const bounceFreq = 2.8 + this.crowdExcitement * 9.0;
+      this.dummy.rotation.set(0, 0, 0);
+      for (let i = 0; i < this.crowdBasePos.length; i++) {
+        const c = this.crowdBasePos[i];
+        const dy = Math.abs(Math.sin(this.clockSec * bounceFreq + c.phase)) * bounceAmp;
+        this.dummy.position.set(c.x, c.y + dy, c.z);
+        const sc = 0.85 + Math.sin(this.clockSec * 3.5 + c.phase) * 0.2 + this.crowdExcitement * 0.35;
+        this.dummy.scale.setScalar(sc);
+        this.dummy.updateMatrix();
+        this.crowdMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.crowdMesh.instanceMatrix.needsUpdate = true;
     }
-    this.crowdMesh.instanceMatrix.needsUpdate = true;
   }
 
-  private syncBall(ball: BallState): void {
+  private syncBall(ball: BallState, dt: number): void {
     this.ballRoot.position.set(ball.x, ball.y, 0);
     this.ballMeshGroup.rotation.set(ball.rotX, 0, ball.rotZ);
+
+    // #11: Independently spin the glowing equatorial plasma ring!
+    if (this.ballRing) {
+      this.ballRing.rotation.x += dt * 2.2;
+      this.ballRing.rotation.y += dt * 3.1;
+    }
 
     const accentHex =
       ball.lastShotType === 'gold' && ball.hitFlash > 0.08
@@ -1899,45 +2149,67 @@ export class Renderer3D {
         ? '#ff6a00'
         : '#7dd3fc';
 
+    // #16: Feed ball position & color directly into the Holographic Hex Cage arena walls!
+    this.hexSharedUniforms.uBallPos.value.set(ball.x, ball.y, 0);
+    this.hexSharedUniforms.uBallColor.value.set(accentHex);
+
     if (this.ballCoreMat) {
       this.ballCoreMat.emissive.set(accentHex);
-      this.ballCoreMat.emissiveIntensity = 3.4 + ball.hitFlash * 5.0;
+      this.ballCoreMat.emissiveIntensity = 2.3 + ball.hitFlash * 4.0;
     }
     this.ballLight.color.set(accentHex);
-    this.ballLight.intensity = 4.4 + ball.hitFlash * 5.5;
+    this.ballLight.intensity = 5.2 + ball.hitFlash * 6.0;
     (this.ballHalo.material as THREE.SpriteMaterial).color.set(accentHex);
-    (this.ballHalo.material as THREE.SpriteMaterial).opacity = 0.38 + ball.hitFlash * 0.35;
+    (this.ballHalo.material as THREE.SpriteMaterial).opacity = 0.36 + ball.hitFlash * 0.34;
 
     const bAlt = Math.max(0.28, 1.0 - ball.y / 21.0);
     this.ballShadow.position.set(ball.x, 0.035, 0);
     this.ballShadow.scale.setScalar(bAlt);
     (this.ballShadow.material as THREE.MeshBasicMaterial).opacity = bAlt * 0.72;
 
-    this.ballTrailPts.unshift(new THREE.Vector3(ball.x, ball.y, 0));
-    if (this.ballTrailPts.length > TRAIL_SEGMENTS) this.ballTrailPts.pop();
+    // #20: Zero-allocation Float32Array trail ring shift
+    const arr = this.ballTrailXY;
+    if (!this.ballTrailInit) {
+      for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+        arr[i * 2] = ball.x;
+        arr[i * 2 + 1] = ball.y;
+      }
+      this.ballTrailInit = true;
+    } else {
+      for (let i = TRAIL_SEGMENTS - 1; i > 0; i--) {
+        arr[i * 2] = arr[(i - 1) * 2];
+        arr[i * 2 + 1] = arr[(i - 1) * 2 + 1];
+      }
+      arr[0] = ball.x;
+      arr[1] = ball.y;
+    }
 
     const posAttr = this.ballTrailGeo.getAttribute('position') as THREE.BufferAttribute;
     const speedNorm = Math.min(1, Math.hypot(ball.vx, ball.vy) / 25.0);
-    const maxWidth = 0.48 + speedNorm * 0.78;
+    const maxWidth = 0.48 + speedNorm * 0.8;
 
     for (let i = 0; i < TRAIL_SEGMENTS; i++) {
-      const p = this.ballTrailPts[Math.min(i, this.ballTrailPts.length - 1)] ?? new THREE.Vector3(ball.x, ball.y, 0);
-      const next = this.ballTrailPts[Math.min(i + 1, this.ballTrailPts.length - 1)] ?? p;
-      const dx = p.x - next.x;
-      const dy = p.y - next.y;
+      const px = arr[i * 2];
+      const py = arr[i * 2 + 1];
+      const nIdx = Math.min(i + 1, TRAIL_SEGMENTS - 1);
+      const dx = px - arr[nIdx * 2];
+      const dy = py - arr[nIdx * 2 + 1];
       const len = Math.hypot(dx, dy) || 1;
       const nx = -dy / len;
       const ny = dx / len;
       const taper = (1 - i / (TRAIL_SEGMENTS - 1)) * maxWidth;
 
-      posAttr.setXYZ(i * 2, p.x + nx * taper, p.y + ny * taper, -0.05);
-      posAttr.setXYZ(i * 2 + 1, p.x - nx * taper, p.y - ny * taper, -0.05);
+      posAttr.setXYZ(i * 2, px + nx * taper, py + ny * taper, -0.05);
+      posAttr.setXYZ(i * 2 + 1, px - nx * taper, py - ny * taper, -0.05);
     }
     posAttr.needsUpdate = true;
-    this.ballTrailMat.color.set(accentHex);
-    this.ballTrailMat.opacity = 0.28 + speedNorm * 0.5;
+    this.ballTrailMat.color.set(accentHex).multiplyScalar(1.35);
+    this.ballTrailMat.opacity = 0.28 + speedNorm * 0.52;
   }
 
+  /**
+   * #15: Dynamic FOV kick (42° -> 48°), gentle camera banking tilt, and radial supersonic speed-lines!
+   */
   private updateMatchCamera(dt: number, ball: BallState, car: CarState | null): void {
     const fx = car ? ball.x * 0.58 + car.x * 0.42 : ball.x;
     const fy = car ? ball.y * 0.56 + car.y * 0.44 : ball.y;
@@ -1960,6 +2232,28 @@ export class Renderer3D {
     this.camPos.y += (desiredPosY - this.camPos.y) * smooth;
     this.camPos.z += (targetZ - this.camPos.z) * Math.min(1, dt * 5.0);
 
+    // Dynamic FOV kick & speed-lines during boost/supersonic play
+    const carSpeed = car ? Math.hypot(car.vx, car.vy) : 0;
+    const boostFactor = car && car.supersonic ? 1.0 : car && car.isBoosting ? 0.55 : Math.max(0, (carSpeed - 15) / 14);
+    const targetFov = 42 + boostFactor * 6.0;
+    if (Math.abs(targetFov - this.currentFov) > 0.02) {
+      this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 6.5);
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const targetLines = car && car.supersonic ? 1.0 : car && car.isBoosting && carSpeed > 14 ? 0.45 : 0.0;
+    this.speedLineIntensity += (targetLines - this.speedLineIntensity) * Math.min(1, dt * 8.0);
+    this.speedLinesMat.uniforms.uIntensity.value = this.speedLineIntensity;
+    if (car && this.speedLineIntensity > 0.02) {
+      this.speedLinesMat.uniforms.uColor.value.set(car.cosmetics.boostColor);
+    }
+    this.speedLinesMesh.visible = this.speedLineIntensity > 0.015;
+
+    // Gentle aerial banking tilt
+    const targetRoll = car ? Math.max(-0.035, Math.min(0.035, -car.vx * 0.0012)) : 0;
+    this.currentRoll += (targetRoll - this.currentRoll) * Math.min(1, dt * 5.0);
+
     let sx = 0;
     let sy = 0;
     if (this.shakeIntensity > 0.01) {
@@ -1970,8 +2264,12 @@ export class Renderer3D {
 
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
     this.camera.lookAt(this.camTarget.x, this.camTarget.y - 0.4, 0);
+    this.camera.rotation.z += this.currentRoll;
   }
 
+  /**
+   * #13: Velocity-stretched glowing sparks oriented along motion vector inside 1 InstancedMesh!
+   */
   private updateParticles(dt: number): void {
     let dirty = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -1992,10 +2290,22 @@ export class Renderer3D {
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       const t = p.life / p.maxLife;
-      const sc = p.size * t;
+      const baseSc = p.size * t;
+
+      this.tmpVecA.set(p.vx, p.vy, p.vz);
+      const speed = this.tmpVecA.length();
+      if (speed > 0.5) {
+        this.tmpVecB.copy(this.tmpVecA).multiplyScalar(1 / speed);
+        this.tmpQuat.setFromUnitVectors(this.unitZ, this.tmpVecB);
+        this.dummy.quaternion.copy(this.tmpQuat);
+        const streakLen = Math.min(4.8, 1.0 + (speed / 12.0) * p.stretch);
+        this.dummy.scale.set(baseSc * 0.55, baseSc * 0.55, baseSc * streakLen);
+      } else {
+        this.dummy.quaternion.identity();
+        this.dummy.scale.setScalar(baseSc);
+      }
+
       this.dummy.position.set(p.x, p.y, p.z);
-      this.dummy.rotation.set(p.life * 6, p.life * 4, 0);
-      this.dummy.scale.set(sc, sc, sc);
       this.dummy.updateMatrix();
       this.particleMesh.setMatrixAt(i, this.dummy.matrix);
       this.particleMesh.setColorAt(i, this.tmpColor.setRGB(p.r, p.g, p.b));
@@ -2007,20 +2317,19 @@ export class Renderer3D {
   }
 
   private updateShockwaves(dt: number): void {
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const sw = this.shockwaves[i];
+    for (let i = 0; i < this.shockwavePool.length; i++) {
+      const sw = this.shockwavePool[i];
+      if (!sw.active) continue;
       sw.life -= dt;
       if (sw.life <= 0) {
-        this.scene.remove(sw.mesh);
-        sw.mesh.geometry.dispose();
-        (sw.mesh.material as THREE.Material).dispose();
-        this.shockwaves.splice(i, 1);
+        sw.active = false;
+        sw.mesh.visible = false;
         continue;
       }
       const progress = 1.0 - sw.life / sw.maxLife;
       const scale = 0.5 + progress * sw.maxScale;
       sw.mesh.scale.setScalar(scale);
-      (sw.mesh.material as THREE.MeshBasicMaterial).opacity = (1.0 - progress) * 0.9;
+      sw.mat.opacity = (1.0 - progress) * 0.9;
     }
   }
 }
