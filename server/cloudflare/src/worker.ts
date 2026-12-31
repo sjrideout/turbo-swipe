@@ -17,9 +17,71 @@ import {
   stepMatch,
 } from '@turbo-swipe/shared';
 
+const GH_PAGES_ORIGIN = 'https://raw.githubusercontent.com/sjrideout/turbo-swipe/gh-pages';
+
+const MIME_BY_EXT: Record<string, string> = {
+  html: 'text/html; charset=utf-8',
+  js: 'application/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  webmanifest: 'application/manifest+json; charset=utf-8',
+  glb: 'model/gltf-binary',
+  mp3: 'audio/mpeg',
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+};
+
+function guessMime(pathname: string): string {
+  const ext = pathname.split('.').pop()?.toLowerCase() ?? '';
+  return MIME_BY_EXT[ext] ?? 'application/octet-stream';
+}
+
+async function serveEdgeAsset(request: Request, url: URL): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+  const cleanPath = url.pathname === '/' ? '/index.html' : url.pathname.replace(/\/+$/, '/index.html');
+  if (cleanPath.includes('..')) {
+    return new Response('Bad Request', { status: 400 });
+  }
+
+  const cache = (caches as unknown as { default: Cache }).default;
+  const cacheKey = new Request(url.toString(), { method: 'GET' });
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    return request.method === 'HEAD' ? new Response(null, { status: cached.status, headers: cached.headers }) : cached;
+  }
+
+  const upstream = await fetch(`${GH_PAGES_ORIGIN}${cleanPath}`, {
+    cf: { cacheEverything: true, cacheTtl: 300 },
+  });
+  if (!upstream.ok) {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  const headers = new Headers();
+  headers.set('Content-Type', guessMime(cleanPath));
+  headers.set(
+    'Cache-Control',
+    cleanPath.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=300'
+  );
+  if (cleanPath === '/sw.js') {
+    headers.set('Service-Worker-Allowed', '/');
+    headers.set('Cache-Control', 'no-cache');
+  }
+
+  const res = new Response(upstream.body, { status: 200, headers });
+  if (request.method === 'GET') {
+    await cache.put(cacheKey, res.clone());
+  }
+  return request.method === 'HEAD' ? new Response(null, { status: 200, headers }) : res;
+}
+
 export interface Env {
   LOBBY_DIRECTORY: DurableObjectNamespace;
   GAME_ROOM: DurableObjectNamespace;
+  ASSETS?: Fetcher;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -122,7 +184,11 @@ export default {
       return roomStub.fetch(request);
     }
 
-    return jsonResponse({ error: 'Not found' }, 404);
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return serveEdgeAsset(request, url);
   },
 };
 

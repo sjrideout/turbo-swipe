@@ -1,6 +1,6 @@
 # TURBO SWIPE — 3D Mobile Rocket Arena
 
-**[Play Turbo Swipe](https://sjrideout.github.io/turbo-swipe/)** — free, in your browser, with nothing to download. Optimized for **iPhone 17+ (120Hz ProMotion)**, installable offline via **Share → Add to Home Screen**.
+**[Play Turbo Swipe Live](https://turbo-swipe.rideout.xyz/)** — free, in your browser, with global online multiplayer and nothing to download. Optimized for **iPhone 17+**, installable offline via **Share → Add to Home Screen**.
 
 A 3D Rocket League Sideswipe–inspired mobile car-soccer game with Blender-simplified **CC0 3D car models**, **Lyria 4** soundtrack generation, and a dual-target authoritative multiplayer lobby server (**Google Cloud Run** & **Cloudflare Workers + Durable Objects**).
 
