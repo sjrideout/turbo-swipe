@@ -91,6 +91,9 @@ export class SoundEngine {
       const data = (await res.json()) as TrackManifest;
       this.manifest = data;
       this.lyriaReadyCount = Object.keys(data.tracks ?? {}).length;
+      if (this.ctx && this.lyriaReadyCount > 0 && !this.activeMusic) {
+        this.startMood(this.currentMood);
+      }
     } catch {
       this.lyriaReadyCount = 0;
     }
@@ -158,6 +161,7 @@ export class SoundEngine {
    * Prefetches raw SFX MP3 bytes during the boot loader so first tap decodes instantaneously!
    */
   async prefetchCoreAudio(): Promise<void> {
+    await this.loadManifest();
     await Promise.all(
       SFX_LIST.map(async (name) => {
         if (this.sfxRawBytes.has(name)) return;
