@@ -34,7 +34,7 @@ export function createDefaultCosmetics(team: Team, modelId = 'apex-gt', wrapId =
     accentHex: '#f1f5f9',
     boostColor: team === 'blue' ? '#00f0ff' : '#ff2a9d',
     wrapId,
-    explosionStyle: team === 'blue' ? 'plasma' : 'solar',
+    explosionStyle: team === 'blue' ? 'cyber67' : 'lavatrice',
   };
 }
 
@@ -79,10 +79,12 @@ export function createCar(
     airRollAngle: 0,
     supersonic: false,
     hitCooldown: 0,
+    respawnTimer: 0,
     score: 0,
     goals: 0,
     saves: 0,
     shots: 0,
+    demos: 0,
   };
 }
 
@@ -159,6 +161,7 @@ export function resetKickoff(state: MatchState): void {
     car.airRollAngle = 0;
     car.supersonic = false;
     car.hitCooldown = 0;
+    car.respawnTimer = 0;
   }
 }
 
@@ -389,6 +392,29 @@ function stepPhysicsBody(
 ): void {
   // 1. Update each car
   for (const car of state.cars) {
+    // Handle demolished car respawn countdown
+    if ((car.respawnTimer ?? 0) > 0) {
+      car.respawnTimer = Math.max(0, (car.respawnTimer ?? 0) - dt);
+      car.isBoosting = false;
+      car.vx = 0;
+      car.vy = 0;
+      if (car.respawnTimer <= 0) {
+        const sign = car.team === 'blue' ? -1 : 1;
+        car.x = sign * (ARENA.HALF_W - 6.0);
+        car.y = PHYSICS.CAR_GROUND_R;
+        car.angle = car.team === 'blue' ? 0 : Math.PI;
+        car.facing = car.team === 'blue' ? 1 : -1;
+        car.grounded = true;
+        car.surface = 'floor';
+        car.normalX = 0;
+        car.normalY = 1;
+        car.boost = 35;
+        car.hasFlip = true;
+        car.supersonic = false;
+      }
+      continue;
+    }
+
     const raw = inputsByPlayerId[car.id];
     const input: PlayerInput = raw ?? {
       moveX: 0,
@@ -648,11 +674,12 @@ function stepPhysicsBody(
     }
   }
 
-  // 2. Car-to-Car collisions (bumping & kickoff 50/50s!)
+  // 2. Car-to-Car collisions (bumping, kickoff 50/50s & SUPERSONIC DEMOLITIONS!)
   for (let i = 0; i < state.cars.length; i++) {
     for (let j = i + 1; j < state.cars.length; j++) {
       const a = state.cars[i];
       const b = state.cars[j];
+      if ((a.respawnTimer ?? 0) > 0 || (b.respawnTimer ?? 0) > 0) continue;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy);
@@ -660,6 +687,52 @@ function stepPhysicsBody(
       if (dist < minDist && dist > 1e-4) {
         const nx = dx / dist;
         const ny = dy / dist;
+
+        // Check Supersonic Demolition (opponent nose-hit at supersonic speed!)
+        if (checkGoals && a.team !== b.team) {
+          const aNose = Math.cos(a.angle) * nx + Math.sin(a.angle) * ny;
+          const bNose = -(Math.cos(b.angle) * nx + Math.sin(b.angle) * ny);
+          const aDemo = a.supersonic && aNose > 0.42;
+          const bDemo = b.supersonic && bNose > 0.42;
+          if (aDemo && !bDemo) {
+            b.respawnTimer = PHYSICS.DEMO_RESPAWN_TIME;
+            b.isBoosting = false;
+            b.vx = 0;
+            b.vy = 0;
+            a.score += 20;
+            a.demos = (a.demos ?? 0) + 1;
+            events.push({
+              type: 'demo',
+              x: b.x,
+              y: b.y,
+              team: a.team,
+              playerId: a.id,
+              playerName: a.name,
+              victimId: b.id,
+              victimName: b.name,
+            });
+            continue;
+          } else if (bDemo && !aDemo) {
+            a.respawnTimer = PHYSICS.DEMO_RESPAWN_TIME;
+            a.isBoosting = false;
+            a.vx = 0;
+            a.vy = 0;
+            b.score += 20;
+            b.demos = (b.demos ?? 0) + 1;
+            events.push({
+              type: 'demo',
+              x: a.x,
+              y: a.y,
+              team: b.team,
+              playerId: b.id,
+              playerName: b.name,
+              victimId: a.id,
+              victimName: a.name,
+            });
+            continue;
+          }
+        }
+
         const pen = (minDist - dist) * 0.5;
         a.x -= nx * pen;
         a.y -= ny * pen;
@@ -694,13 +767,15 @@ function stepPhysicsBody(
   ball.rotX += (ball.vy / PHYSICS.BALL_RADIUS) * dt * 0.35;
   ball.spin *= 0.992;
 
-  // Car-to-Ball collisions (with Red / Gold / Purple shots & Flip Resets!)
+  // Car-to-Ball collisions (with Red / Gold / Purple shots, Flip Resets, Saves & Aerial Callouts!)
   for (const car of state.cars) {
+    if ((car.respawnTimer ?? 0) > 0) continue;
     const dx = ball.x - car.x;
     const dy = ball.y - car.y;
     const dist = Math.hypot(dx, dy);
     const minDist = PHYSICS.CAR_RADIUS + PHYSICS.BALL_RADIUS;
     if (dist < minDist && dist > 1e-4) {
+      const preBallVx = ball.vx;
       const nx = dx / dist;
       const ny = dy / dist;
       const pen = minDist - dist;
@@ -781,14 +856,46 @@ function stepPhysicsBody(
 
         ball.lastTouchTeam = car.team;
         ball.lastTouchPlayerId = car.id;
+        ball.lastTouchX = car.x;
         ball.lastShotType = shotType;
         ball.hitFlash = 1.0;
 
         if (car.hitCooldown <= 0) {
           car.hitCooldown = 0.14;
           car.score += shotType === 'normal' ? 5 : 15;
-          // Track save / shot stats
-          const enemyGoalX = car.team === 'blue' ? ARENA.HALF_W : -ARENA.HALF_W;
+          // Track save / shot / aerial callouts
+          const ownGoalX = car.team === 'blue' ? -ARENA.HALF_W : ARENA.HALF_W;
+          const enemyGoalX = -ownGoalX;
+          const distOwnGoal = Math.abs(ball.x - ownGoalX);
+          const wasThreat = Math.sign(preBallVx) === Math.sign(ownGoalX) && Math.abs(preBallVx) > 6.5;
+          const nowCleared = Math.sign(ball.vx) !== Math.sign(ownGoalX) || Math.abs(ball.vx) < 3.0;
+
+          if (checkGoals && wasThreat && nowCleared && distOwnGoal < 10.5 && ball.y > ARENA.GOAL_BOTTOM - 2.2) {
+            const epic = distOwnGoal < 5.2;
+            car.saves++;
+            car.score += epic ? 75 : 50;
+            events.push({
+              type: 'callout',
+              callout: epic ? 'EPIC SAVE' : 'SAVE',
+              x: ball.x,
+              y: ball.y,
+              team: car.team,
+              playerId: car.id,
+              playerName: car.name,
+            });
+          } else if (checkGoals && !car.grounded && ball.y > 8.2 && bSpd > 10) {
+            car.score += 20;
+            events.push({
+              type: 'callout',
+              callout: 'AERIAL HIT',
+              x: ball.x,
+              y: ball.y,
+              team: car.team,
+              playerId: car.id,
+              playerName: car.name,
+            });
+          }
+
           if (Math.sign(ball.vx) === Math.sign(enemyGoalX) && bSpd > 14) {
             car.shots++;
           }
@@ -837,13 +944,14 @@ function stepPhysicsBody(
       const goalSpeedKph = Math.round(Math.hypot(ball.vx, ball.vy) * 3.6);
 
       if (state.mode === 'freeplay') {
-        // Freeplay: trigger explosion, reset ball cleanly after brief celebration
+        const fpCar = state.cars.find((c) => c.id === ball.lastTouchPlayerId) ?? state.cars[0];
         events.push({
           type: 'goal',
           x: ball.x,
           y: ball.y,
           team: scoringTeam,
           playerName: 'FREEPLAY GOAL!',
+          explosionStyle: fpCar?.cosmetics.explosionStyle ?? 'cyber67',
           power: goalSpeedKph,
         });
         applyGoalExplosion(state, ball.x, ball.y);
@@ -864,6 +972,8 @@ function stepPhysicsBody(
         scorer.score += 100;
       }
 
+      const isLongGoal = ball.lastTouchX !== undefined && Math.abs(ball.x - ball.lastTouchX) > 22.0;
+
       state.lastScorerName = scorer?.name ?? (scoringTeam === 'blue' ? 'BLUE TEAM' : 'ORANGE TEAM');
       state.lastScorerTeam = scoringTeam;
       state.lastGoalSpeedKph = goalSpeedKph;
@@ -879,6 +989,8 @@ function stepPhysicsBody(
         team: scoringTeam,
         playerId: scorer?.id,
         playerName: state.lastScorerName,
+        explosionStyle: scorer?.cosmetics.explosionStyle ?? 'cyber67',
+        callout: isLongGoal ? 'LONG GOAL' : undefined,
         power: goalSpeedKph,
       });
     }

@@ -3,6 +3,8 @@ export type MatchPhase = 'lobby' | 'countdown' | 'playing' | 'goal' | 'overtime_
 export type SurfaceType = 'air' | 'floor' | 'ceiling' | 'left_wall' | 'right_wall' | 'corner';
 export type ShotType = 'normal' | 'red' | 'gold' | 'purple';
 export type BotDifficulty = 'chill' | 'rookie' | 'pro' | 'allstar';
+export type ExplosionStyle = 'lavatrice' | 'bananas' | 'fridge' | 'cyber67' | 'nova' | 'plasma' | 'solar' | 'cyber';
+export type CalloutType = 'SAVE' | 'EPIC SAVE' | 'AERIAL HIT' | 'LONG GOAL';
 
 export interface CarCosmetics {
   modelId: string;
@@ -10,7 +12,7 @@ export interface CarCosmetics {
   accentHex: string;
   boostColor: string;
   wrapId?: string;
-  explosionStyle: 'nova' | 'plasma' | 'solar' | 'cyber';
+  explosionStyle: ExplosionStyle;
 }
 
 export interface PlayerInput {
@@ -57,11 +59,13 @@ export interface CarState {
   airRollAngle: number;
   supersonic: boolean;
   hitCooldown: number;
+  respawnTimer?: number;
 
   score: number;
   goals: number;
   saves: number;
   shots: number;
+  demos?: number;
 }
 
 export interface BallState {
@@ -74,18 +78,36 @@ export interface BallState {
   rotZ: number;
   lastTouchTeam: Team | null;
   lastTouchPlayerId: string | null;
+  lastTouchX?: number;
   lastShotType: ShotType;
   hitFlash: number;
 }
 
 export interface GameEvent {
-  type: 'goal' | 'hit' | 'flip_reset' | 'jump' | 'dodge' | 'post_hit' | 'countdown' | 'kickoff' | 'overtime' | 'match_end' | 'quick_chat';
+  type:
+    | 'goal'
+    | 'hit'
+    | 'flip_reset'
+    | 'jump'
+    | 'dodge'
+    | 'post_hit'
+    | 'countdown'
+    | 'kickoff'
+    | 'overtime'
+    | 'match_end'
+    | 'quick_chat'
+    | 'demo'
+    | 'callout';
   x?: number;
   y?: number;
   team?: Team;
   playerId?: string;
   playerName?: string;
+  victimId?: string;
+  victimName?: string;
   shotType?: ShotType;
+  explosionStyle?: ExplosionStyle;
+  callout?: CalloutType;
   power?: number;
   text?: string;
   value?: number;

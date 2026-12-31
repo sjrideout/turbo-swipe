@@ -28,6 +28,8 @@ const MIME_BY_EXT: Record<string, string> = {
   glb: 'model/gltf-binary',
   mp3: 'audio/mpeg',
   png: 'image/png',
+  webp: 'image/webp',
+  wasm: 'application/wasm',
   svg: 'image/svg+xml',
   ico: 'image/x-icon',
 };

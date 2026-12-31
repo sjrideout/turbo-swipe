@@ -2,10 +2,28 @@ import * as THREE from 'three';
 
 export interface CarWrapMaps {
   map: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
+  roughnessMap: THREE.Texture;
 }
 
 const wrapCache = new Map<string, CarWrapMaps>();
+const staticRoughCache = new Map<string, THREE.Texture>();
+const texLoader = new THREE.TextureLoader();
+
+function getStaticRoughnessMap(wrapId: string): THREE.Texture {
+  const existing = staticRoughCache.get(wrapId);
+  if (existing) return existing;
+  const tex = texLoader.load(`wraps/${wrapId}-rough.webp`);
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 16;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  staticRoughCache.set(wrapId, tex);
+  return tex;
+}
 
 function configureTex(tex: THREE.CanvasTexture, isSRGB: boolean): THREE.CanvasTexture {
   tex.flipY = false;
@@ -429,9 +447,10 @@ export function getCarWrapMaps(wrapId: string | undefined, paintHex: string): Ca
 
   drawAutomotiveMicroDetails(ctx, rctx);
 
+  // Skip runtime roughness canvas drawing — use pre-rendered static 1024x1024 WebP roughness map!
   const maps: CarWrapMaps = {
     map: configureTex(new THREE.CanvasTexture(c), true),
-    roughnessMap: configureTex(new THREE.CanvasTexture(rc), false),
+    roughnessMap: getStaticRoughnessMap(id),
   };
   wrapCache.set(key, maps);
   return maps;

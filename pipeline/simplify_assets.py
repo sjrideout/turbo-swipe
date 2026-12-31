@@ -368,6 +368,79 @@ def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), sc
     return created
 
 
+def bake_vertex_ao(meshes):
+    """
+    Fast geometric Ambient Occlusion baked directly into each mesh's active COLOR_0
+    attribute (zero runtime GPU cost!). Darkens under-chassis, wheel wells, crevices,
+    and downward-facing surfaces so vehicles stay grounded even with shadows off.
+    """
+    for obj in meshes:
+        mesh = obj.data
+        if not mesh or len(mesh.vertices) == 0:
+            continue
+        # Remove any legacy vertex colors and create fresh BYTE_COLOR CORNER attribute
+        while mesh.color_attributes:
+            mesh.color_attributes.remove(mesh.color_attributes[0])
+        col_attr = mesh.color_attributes.new(name="Col", type="BYTE_COLOR", domain="CORNER")
+        mesh.color_attributes.active_color = col_attr
+        mesh.color_attributes.render_color_index = 0
+
+        is_wheel = "wheel" in obj.name.lower() or "leg" in obj.name.lower()
+        mat_w = obj.matrix_world
+        pts_w = [mat_w @ v.co for v in mesh.vertices]
+        min_z = min(p.z for p in pts_w)
+        max_z = max(p.z for p in pts_w)
+        span_z = max(max_z - min_z, 0.001)
+
+        # Precompute per-vertex AO in [0.58, 1.0]
+        v_ao = []
+        for idx, v in enumerate(mesh.vertices):
+            pw = pts_w[idx]
+            z_norm = max(0.0, min(1.0, (pw.z - min_z) / span_z))
+            nw = (mat_w.to_3x3() @ v.normal).normalized()
+            # Ground bounce occlusion (stronger near bottom & downward normals)
+            ground_ao = 0.64 + 0.36 * min(1.0, z_norm * 1.45)
+            normal_ao = 0.80 + 0.20 * max(-1.0, min(1.0, nw.z))
+            # Wheel-arch cavity darkening on car bodies near front/rear axles
+            arch_ao = 1.0
+            if not is_wheel:
+                for ax in (-0.78, 0.78):
+                    d_ax = math.hypot(pw.x - ax, pw.z - 0.36)
+                    if d_ax < 0.56:
+                        arch_ao = min(arch_ao, 0.72 + 0.28 * (d_ax / 0.56))
+            ao = max(0.56, min(1.0, ground_ao * normal_ao * arch_ao))
+            v_ao.append(ao)
+
+        for poly in mesh.polygons:
+            for li in poly.loop_indices:
+                vi = mesh.loops[li].vertex_index
+                c = v_ao[vi]
+                col_attr.data[li].color = (c, c, c, 1.0)
+
+
+def export_draco_glb(out_path, include_uv=True, include_ao=True):
+    """Exports GLB with Draco Level-6 mesh compression + baked Vertex AO!"""
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    if include_ao:
+        bake_vertex_ao(meshes)
+    bpy.ops.export_scene.gltf(
+        filepath=out_path,
+        export_format="GLB",
+        export_apply=True,
+        export_materials="EXPORT",
+        export_texcoords=include_uv,
+        export_normals=True,
+        export_yup=True,
+        export_vertex_color="ACTIVE" if include_ao else "NONE",
+        export_draco_mesh_compression_enable=True,
+        export_draco_mesh_compression_level=6,
+        export_draco_position_quantization=14,
+        export_draco_normal_quantization=10,
+        export_draco_texcoord_quantization=12,
+        export_draco_color_quantization=8,
+    )
+
+
 def process_car(cfg):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     path = cfg["path"]
@@ -465,15 +538,7 @@ def process_car(cfg):
     tris_after = count_tris(final_meshes)
 
     out_path = os.path.join(OUT_DIR, f"{cfg['id']}.glb")
-    bpy.ops.export_scene.gltf(
-        filepath=out_path,
-        export_format="GLB",
-        export_apply=True,
-        export_materials="EXPORT",
-        export_texcoords=True,
-        export_normals=True,
-        export_yup=True,
-    )
+    export_draco_glb(out_path, include_uv=True, include_ao=True)
     bytes_after = os.path.getsize(out_path)
     reduction_pct = round((1.0 - tris_after / max(1, tris_before)) * 100.0, 1)
     print(f"EXPORTED {cfg['id']}.glb | tris: {tris_before} -> {tris_after} (-{reduction_pct}%) | size: {bytes_after//1024}KB")
@@ -645,10 +710,7 @@ def build_mega_hummer():
     final_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     tris_after = count_tris(final_meshes)
     out_path = os.path.join(OUT_DIR, "mega-hummer.glb")
-    bpy.ops.export_scene.gltf(
-        filepath=out_path, export_format="GLB", export_apply=True,
-        export_materials="EXPORT", export_texcoords=True, export_normals=True, export_yup=True
-    )
+    export_draco_glb(out_path, include_uv=True, include_ao=True)
     bytes_after = os.path.getsize(out_path)
     print(f"EXPORTED mega-hummer.glb | tris: {tris_after} | size: {bytes_after//1024}KB")
     return {
@@ -788,10 +850,7 @@ def build_hex_crawler():
     final_meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     tris_after = count_tris(final_meshes)
     out_path = os.path.join(OUT_DIR, "hex-crawler.glb")
-    bpy.ops.export_scene.gltf(
-        filepath=out_path, export_format="GLB", export_apply=True,
-        export_materials="EXPORT", export_texcoords=True, export_normals=True, export_yup=True
-    )
+    export_draco_glb(out_path, include_uv=True, include_ao=True)
     bytes_after = os.path.getsize(out_path)
     print(f"EXPORTED hex-crawler.glb | tris: {tris_after} | size: {bytes_after//1024}KB")
     return {
@@ -869,10 +928,7 @@ def build_rocket_ball():
     bpy.ops.object.shade_smooth()
 
     out_path = os.path.join(OUT_DIR, "ball.glb")
-    bpy.ops.export_scene.gltf(
-        filepath=out_path, export_format="GLB", export_apply=True,
-        export_materials="EXPORT", export_texcoords=False, export_normals=True, export_yup=True
-    )
+    export_draco_glb(out_path, include_uv=False, include_ao=False)
     tris = count_tris([core, shell, ring])
     size = os.path.getsize(out_path)
     print(f"EXPORTED ball.glb | tris: {tris} | size: {size//1024}KB")

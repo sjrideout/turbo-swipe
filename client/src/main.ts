@@ -5,6 +5,8 @@ import {
   BotDifficulty,
   CAR_CATALOG,
   CarCosmetics,
+  EXPLOSION_CATALOG,
+  ExplosionStyle,
   GameEvent,
   LobbyPlayerInfo,
   MatchState,
@@ -83,6 +85,9 @@ class TurboSwipeApp {
   private bannerKicker = document.getElementById('banner-kicker')!;
   private bannerMain = document.getElementById('banner-main')!;
   private bannerSub = document.getElementById('banner-sub')!;
+  private replayBadgeEl = document.getElementById('replay-badge')!;
+  private replayScorerEl = document.getElementById('replay-scorer')!;
+  private lastReplayActive = false;
   private postmatchCard = document.getElementById('postmatch-card')!;
   private chatFeed = document.getElementById('chat-feed')!;
   private quickChatBar = document.getElementById('quick-chat-bar')!;
@@ -496,6 +501,26 @@ class TurboSwipeApp {
       boostRow.appendChild(btn);
     }
 
+    const expRow = document.getElementById('garage-explosion-row');
+    if (expRow) {
+      expRow.innerHTML = '';
+      const activeExp = this.cosmetics.explosionStyle || 'cyber67';
+      for (const exp of EXPLOSION_CATALOG) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `seg-btn ${activeExp === exp.id ? 'active' : ''}`;
+        btn.textContent = exp.name;
+        btn.title = exp.desc;
+        btn.addEventListener('click', () => {
+          this.cosmetics.explosionStyle = exp.id as ExplosionStyle;
+          this.saveCosmetics();
+          this.renderGarageUi();
+          this.renderer.previewGoalExplosion(exp.id);
+        });
+        expRow.appendChild(btn);
+      }
+    }
+
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-diff]')) {
       btn.classList.toggle('active', btn.dataset.diff === this.botDifficulty);
       btn.onclick = () => this.setDifficulty((btn.dataset.diff as BotDifficulty) || 'chill');
@@ -730,12 +755,19 @@ class TurboSwipeApp {
         this.showBanner('', 'GO!', '', 700);
       } else if (evt.type === 'flip_reset' && evt.playerId === this.localPlayerId) {
         this.showBanner('AIR MECHANIC', 'FLIP RESET!', '+35 BOOST', 900);
+      } else if (evt.type === 'callout' && evt.callout) {
+        const kicker = evt.playerName ? evt.playerName.toUpperCase() : 'NICE PLAY';
+        const pts = evt.callout === 'EPIC SAVE' ? '+75 PTS' : evt.callout === 'SAVE' ? '+50 PTS' : '+20 PTS';
+        this.showBanner(kicker, `${evt.callout}!`, pts, 1050);
+      } else if (evt.type === 'demo') {
+        this.showBanner('SUPERSONIC DEMOLITION', 'BOOM!', `${evt.playerName || 'PILOT'} ✕ ${evt.victimName || 'RIVAL'}`, 1350);
       } else if (evt.type === 'hit' && evt.playerId === this.localPlayerId && evt.shotType && evt.shotType !== 'normal') {
         const label = evt.shotType === 'gold' ? 'GOLD SHOT!' : evt.shotType === 'purple' ? 'PURPLE SHOT!' : 'POWER SHOT!';
         this.showBanner('', label, '', 700);
       } else if (evt.type === 'goal') {
         const teamName = evt.team === 'blue' ? 'BLUE SCORES!' : 'ORANGE SCORES!';
-        this.showBanner(teamName, `${evt.playerName || 'GOAL!'}`, `${evt.power ?? 80} KM/H`, 2500);
+        const longTag = evt.callout === 'LONG GOAL' ? ' • LONG GOAL!' : '';
+        this.showBanner(teamName, `${evt.playerName || 'GOAL!'}`, `${evt.power ?? 80} KM/H${longTag}`, 1600);
       } else if (evt.type === 'overtime') {
         this.showBanner('SUDDEN DEATH', 'OVERTIME!', 'NEXT GOAL WINS', 2200);
       } else if (evt.type === 'match_end') {
@@ -852,6 +884,13 @@ class TurboSwipeApp {
       }
       const spdRatio = Math.min(1, Math.hypot(myCar.vx, myCar.vy) / PHYSICS.MAX_SPEED);
       this.sound.setBoostActive(myCar.isBoosting && this.matchState.phase === 'playing', spdRatio);
+    }
+
+    const rep = this.renderer.isInReplay();
+    if (rep.active !== this.lastReplayActive) {
+      this.lastReplayActive = rep.active;
+      this.replayBadgeEl.hidden = !rep.active;
+      if (rep.active) this.replayScorerEl.textContent = rep.scorer ? `• ${rep.scorer}` : '';
     }
   }
 

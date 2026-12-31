@@ -51,7 +51,8 @@ export const PHYSICS = {
 
   MATCH_DURATION: 120,
   COUNTDOWN_TIME: 3.0,
-  GOAL_CELEBRATION_TIME: 2.8,
+  GOAL_CELEBRATION_TIME: 3.8,
+  DEMO_RESPAWN_TIME: 2.5,
 } as const;
 
 export const CAR_CATALOG = [
@@ -72,6 +73,13 @@ export const WRAP_CATALOG = [
   { id: 'banana-thief', name: 'Self-Checkout', sponsor: '1 BANANA SECURITY' },
   { id: 'cyber-67', name: 'Cyber 67', sponsor: 'PLANET DUMB TURBO' },
   { id: 'clean', name: 'Clean Gloss', sponsor: 'No Decals' },
+] as const;
+
+export const EXPLOSION_CATALOG = [
+  { id: 'cyber67', name: 'Cyber 67', desc: 'Triple neon shockwave burst' },
+  { id: 'lavatrice', name: 'Lavatrice Suds', desc: 'Spinning cyan & pearl soap bubbles' },
+  { id: 'bananas', name: 'Banana Alert', desc: 'Self-Checkout gold & red strobe' },
+  { id: 'fridge', name: 'Cryo Broccoli', desc: 'Icy frost blast + rebel green sparks' },
 ] as const;
 
 export const PAINT_SWATCHES = [

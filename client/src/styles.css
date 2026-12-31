@@ -603,6 +603,50 @@ button:active {
   border-radius: 999px;
 }
 
+/* Instant Goal Replay HUD Indicator */
+.replay-badge {
+  position: fixed;
+  top: calc(max(10px, var(--safe-top)) + 54px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(12, 8, 28, 0.88);
+  border: 1.5px solid rgba(255, 42, 157, 0.85);
+  box-shadow: 0 0 22px rgba(255, 42, 157, 0.45);
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #fff;
+}
+
+.replay-badge[hidden] {
+  display: none;
+}
+
+.replay-badge small {
+  color: var(--gold);
+  letter-spacing: 0.06em;
+}
+
+.replay-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff2442;
+  box-shadow: 0 0 10px #ff2442;
+  animation: replayBlink 0.7s ease-in-out infinite;
+}
+
+@keyframes replayBlink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
 /* Post-Match Card */
 .postmatch-card {
   position: fixed;

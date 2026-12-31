@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -86,11 +87,32 @@ interface CarVisual {
   cachedName: string;
 }
 
+interface ReplayCarFrame {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  facing: 1 | -1;
+  airRollAngle: number;
+  isBoosting: boolean;
+  wheelSpin: number;
+  hidden: boolean;
+}
+
+interface ReplayFrame {
+  ballX: number;
+  ballY: number;
+  ballRotX: number;
+  ballRotZ: number;
+  cars: ReplayCarFrame[];
+}
+
 const MAX_PARTICLES = 420;
 const TRAIL_SEGMENTS = 22;
 const CAR_TRAIL_SEGMENTS = 14;
 const SHOCKWAVE_POOL_SIZE = 8;
 const CROWD_COUNT = 260;
+const REPLAY_MAX_FRAMES = 150;
 
 /**
  * Helper to create a positioned BoxGeometry for static batch merging (collapses ~85 draw calls -> 6!).
@@ -200,6 +222,13 @@ export class Renderer3D {
   private shakeIntensity = 0;
   private clockSec = 0;
 
+  // Instant Goal Replay ring buffer
+  private replayFrames: ReplayFrame[] = [];
+  private replaySampleAccum = 0;
+  private replayPlayhead = 0;
+  private replayActive = false;
+  private replayScorerLabel = '';
+
   // Adaptive DPR & Dynamic Resolution Scaling for locked iPhone FPS
   private quality: 'ultra' | 'balanced' = 'ultra';
   private drsScale = 1.0;
@@ -233,6 +262,11 @@ export class Renderer3D {
 
     this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.25, 300);
     this.scene.add(this.camera);
+
+    // Offline local Draco WASM decoder for compressed GLBs (~65-75% smaller downloads!)
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('draco/');
+    this.loader.setDRACOLoader(dracoLoader);
 
     // Custom Synthwave Neon Stadium PMREM IBL (baked once, 0 ms/frame)
     this.scene.environment = createNeonStadiumPMREM(this.renderer);
@@ -401,7 +435,7 @@ export class Renderer3D {
 
     const loadBall = new Promise<void>((resolve) => {
       this.loader.load(
-        'models/ball.glb?v=2',
+        'models/ball.glb?v=3',
         (gltf) => {
           this.ballTemplate = gltf.scene;
           this.attachBallModel();
@@ -1469,7 +1503,7 @@ export class Renderer3D {
 
     const p = new Promise<void>((resolve) => {
       this.loader.load(
-        `models/${modelId}.glb?v=6`,
+        `models/${modelId}.glb?v=7`,
         (gltf) => {
           gltf.scene.updateMatrixWorld(true);
           const box = new THREE.Box3().setFromObject(gltf.scene);
@@ -1755,6 +1789,7 @@ export class Renderer3D {
         const mesh = child as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        const hasAO = Boolean(mesh.geometry.attributes.color);
 
         const applyMat = (orig: THREE.Material): THREE.Material => {
           const std = orig as THREE.MeshStandardMaterial;
@@ -1769,6 +1804,7 @@ export class Renderer3D {
               roughness: wrapMaps ? 1.0 : 0.24,
               clearcoat: this.isMobile ? 0.55 : 0.85,
               clearcoatRoughness: 0.16,
+              vertexColors: hasAO,
               flatShading: false,
             });
           } else if (std.name.includes('CarGlass')) {
@@ -1785,6 +1821,7 @@ export class Renderer3D {
               color: new THREE.Color('#141926'),
               metalness: 0.35,
               roughness: 0.52,
+              vertexColors: hasAO,
               flatShading: false,
             });
           } else if (std.name.includes('CarPaint_Accent')) {
@@ -1793,6 +1830,7 @@ export class Renderer3D {
               color: new THREE.Color('#273248'),
               metalness: 0.72,
               roughness: 0.28,
+              vertexColors: hasAO,
               flatShading: false,
             });
           } else if (std.name.includes('CarTire')) {
@@ -1801,6 +1839,7 @@ export class Renderer3D {
               color: new THREE.Color('#141720'),
               metalness: 0.04,
               roughness: 0.86,
+              vertexColors: hasAO,
               flatShading: false,
             });
           } else if (std.name.includes('CarRim')) {
@@ -1809,6 +1848,7 @@ export class Renderer3D {
               color: new THREE.Color('#dce3ee'),
               metalness: 0.9,
               roughness: 0.18,
+              vertexColors: hasAO,
               flatShading: false,
             });
           } else if (std.name.includes('CarHeadlight')) {
@@ -1906,6 +1946,45 @@ export class Renderer3D {
     }
   }
 
+  public isInReplay(): { active: boolean; scorer: string } {
+    return { active: this.replayActive, scorer: this.replayScorerLabel };
+  }
+
+  public previewGoalExplosion(style: string): void {
+    this.triggerThemedGoalExplosion(0, 1.5, 0, style, 'blue');
+  }
+
+  private triggerThemedGoalExplosion(x: number, y: number, z: number, style: string, team?: Team): void {
+    if (style === 'lavatrice') {
+      // Lavatrice Suds: floating cyan & pearl-white soap bubbles rising upward!
+      this.spawnShockwave(x, y, z, '#00f0ff', 20.0, 0.9);
+      this.spawnShockwave(x, y, z, '#e0f2fe', 13.5, 0.65);
+      this.spawnBurst(x, y, z, '#00f0ff', 95, 22, 1.0, 4.8);
+      this.spawnBurst(x, y, z, '#ffffff', 75, 16, 1.0, 6.2);
+    } else if (style === 'bananas') {
+      // Self-Checkout Banana Alert: golden banana arcs + red security strobe!
+      this.spawnShockwave(x, y, z, '#ffd000', 21.0, 0.88);
+      this.spawnShockwave(x, y, z, '#ff2442', 14.0, 0.58);
+      this.spawnBurst(x, y, z, '#ffd000', 110, 27, 2.8, -14.0);
+      this.spawnBurst(x, y, z, '#ff2442', 65, 21, 3.2, -10.0);
+    } else if (style === 'fridge') {
+      // Cryo Broccoli Blast: icy frost shards + Rebel Broccoli neon green!
+      this.spawnShockwave(x, y, z, '#bae6fd', 19.5, 0.9);
+      this.spawnShockwave(x, y, z, '#39ff14', 13.0, 0.65);
+      this.spawnBurst(x, y, z, '#e0f2fe', 90, 24, 3.4, -7.0);
+      this.spawnBurst(x, y, z, '#39ff14', 85, 22, 2.4, -12.0);
+    } else {
+      // Cyber 67 Triple Shockwave
+      const primary = team === 'orange' ? '#ff6a00' : '#00f0ff';
+      const secondary = team === 'orange' ? '#ffd000' : '#ff2a9d';
+      this.spawnShockwave(x, y, z, primary, 21.0, 0.92);
+      this.spawnShockwave(x, y, z, secondary, 14.5, 0.68);
+      this.spawnShockwave(x, y, z, '#ffd000', 9.0, 0.45);
+      this.spawnBurst(x, y, z, primary, 110, 28, 3.4, -12.0);
+      this.spawnBurst(x, y, z, secondary, 80, 22, 3.0, -12.0);
+    }
+  }
+
   handleEvents(events: GameEvent[]): void {
     for (const evt of events) {
       if (evt.type === 'hit' && evt.x !== undefined && evt.y !== undefined) {
@@ -1931,17 +2010,25 @@ export class Renderer3D {
       } else if (evt.type === 'flip_reset' && evt.x !== undefined && evt.y !== undefined) {
         this.spawnShockwave(evt.x, evt.y, 0, '#00f5ff', 3.8, 0.34);
         this.spawnBurst(evt.x, evt.y, 0, '#00f5ff', 22, 11, 2.6);
+      } else if (evt.type === 'callout' && evt.x !== undefined && evt.y !== undefined) {
+        const col = evt.callout === 'EPIC SAVE' || evt.callout === 'SAVE' ? '#39ff14' : '#38bdf8';
+        this.spawnShockwave(evt.x, evt.y, 0, col, 4.6, 0.38);
+        this.crowdExcitement = Math.max(this.crowdExcitement, 0.65);
+      } else if (evt.type === 'demo' && evt.x !== undefined && evt.y !== undefined) {
+        // Supersonic Demolition BOOM!
+        this.spawnShockwave(evt.x, evt.y, 0, '#ff6a00', 8.5, 0.52);
+        this.spawnShockwave(evt.x, evt.y, 0, '#ff2442', 5.2, 0.36);
+        this.spawnBurst(evt.x, evt.y, 0, '#ff6a00', 55, 22, 3.2, -9.0);
+        this.spawnBurst(evt.x, evt.y, 0, '#ffd000', 40, 18, 2.6, -6.0);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 1.15);
+        this.crowdExcitement = Math.max(this.crowdExcitement, 0.85);
       } else if (evt.type === 'dodge' && evt.x !== undefined && evt.y !== undefined) {
         this.spawnBurst(evt.x, evt.y, 0, '#ffffff', 12, 8, 2.2);
       } else if (evt.type === 'goal' && evt.x !== undefined && evt.y !== undefined) {
-        const primary = evt.team === 'blue' ? '#00f0ff' : '#ff6a00';
-        const secondary = evt.team === 'blue' ? '#ff2a9d' : '#ffd000';
-        this.spawnShockwave(evt.x, evt.y, 0, primary, 20.0, 0.9);
-        this.spawnShockwave(evt.x, evt.y, 0, secondary, 13.5, 0.65);
-        this.spawnBurst(evt.x, evt.y, 0, primary, 110, 28, 3.4);
-        this.spawnBurst(evt.x, evt.y, 0, secondary, 80, 22, 3.0);
+        this.triggerThemedGoalExplosion(evt.x, evt.y, 0, evt.explosionStyle ?? 'cyber67', evt.team);
         this.shakeIntensity = 1.6;
         this.crowdExcitement = 1.0;
+        this.replayScorerLabel = evt.playerName || '';
 
         const hitNet = evt.x < 0 ? this.blueGoalFieldMat : this.orangeGoalFieldMat;
         hitNet.uniforms.uImpactPos.value.set(evt.x, evt.y, 0);
@@ -1950,7 +2037,7 @@ export class Renderer3D {
     }
   }
 
-  private spawnBurst(x: number, y: number, z: number, hex: string, count: number, speed: number, stretch = 2.4): void {
+  private spawnBurst(x: number, y: number, z: number, hex: string, count: number, speed: number, stretch = 2.4, gravity = -12.0): void {
     const col = this.tmpColor.set(hex);
     let spawned = 0;
     for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
@@ -1964,13 +2051,13 @@ export class Renderer3D {
         p.vx = Math.cos(a) * Math.cos(el) * sp;
         p.vy = Math.sin(a) * Math.cos(el) * sp;
         p.vz = Math.sin(el) * sp * 0.7;
-        p.maxLife = 0.26 + Math.random() * 0.48;
+        p.maxLife = 0.28 + Math.random() * 0.5;
         p.life = p.maxLife;
         p.size = 0.68 + Math.random() * 1.15;
         p.r = Math.min(2.2, col.r * 1.55);
         p.g = Math.min(2.2, col.g * 1.55);
         p.b = Math.min(2.2, col.b * 1.55);
-        p.gravity = -12.0;
+        p.gravity = gravity;
         p.stretch = stretch;
         spawned++;
       }
@@ -2137,6 +2224,85 @@ export class Renderer3D {
         : `67LORD ARENA • ${mins}:${secs.toString().padStart(2, '0')}`;
     this.updateJumbotron(state.scoreBlue, state.scoreOrange, sub);
 
+    // Instant Goal Replay: record ~60Hz snapshots during live play, then play back in 0.55x slow-mo during goal celebration!
+    if (state.phase === 'playing' && state.mode !== 'freeplay') {
+      this.replayActive = false;
+      this.replaySampleAccum += dt;
+      if (this.replaySampleAccum >= 1 / 60) {
+        this.replaySampleAccum = 0;
+        this.replayFrames.push({
+          ballX: state.ball.x,
+          ballY: state.ball.y,
+          ballRotX: state.ball.rotX,
+          ballRotZ: state.ball.rotZ,
+          cars: state.cars.map((c) => ({
+            id: c.id,
+            x: c.x,
+            y: c.y,
+            angle: c.angle,
+            facing: c.facing,
+            airRollAngle: c.airRollAngle,
+            isBoosting: c.isBoosting,
+            wheelSpin: c.wheelSpin,
+            hidden: (c.respawnTimer ?? 0) > 0,
+          })),
+        });
+        if (this.replayFrames.length > REPLAY_MAX_FRAMES) this.replayFrames.shift();
+      }
+    } else if (
+      state.phase === 'goal' &&
+      state.mode !== 'freeplay' &&
+      state.phaseTimer < PHYSICS.GOAL_CELEBRATION_TIME - 0.95 &&
+      this.replayFrames.length > 24
+    ) {
+      if (!this.replayActive) {
+        this.replayActive = true;
+        // Start replay ~1.9 seconds before the goal went in!
+        this.replayPlayhead = Math.max(0, this.replayFrames.length - 115);
+      }
+      this.replayPlayhead = Math.min(this.replayFrames.length - 1, this.replayPlayhead + dt * 36);
+      const rf = this.replayFrames[Math.floor(this.replayPlayhead)];
+      if (rf) {
+        for (const rc of rf.cars) {
+          const vis = this.carVisuals.get(rc.id);
+          if (!vis) continue;
+          vis.root.visible = !rc.hidden;
+          vis.shadowBlob.visible = !rc.hidden;
+          vis.nameSprite.visible = !rc.hidden;
+          if (!rc.hidden) {
+            vis.root.position.set(rc.x, rc.y, 0);
+            vis.root.rotation.set(0, 0, rc.angle);
+            vis.bodyPivot.rotation.set((rc.facing < 0 ? Math.PI : 0) + rc.airRollAngle, 0, 0);
+            vis.nameSprite.position.set(rc.x, rc.y + 1.95, 0);
+            vis.flameOuterL.visible = rc.isBoosting;
+            vis.flameOuterR.visible = rc.isBoosting;
+            vis.boostGlowFloor.visible = rc.isBoosting;
+            if (vis.wheelFront) vis.wheelFront.rotation.z = -rc.wheelSpin;
+            if (vis.wheelBack) vis.wheelBack.rotation.z = -rc.wheelSpin;
+          }
+        }
+        this.ballRoot.position.set(rf.ballX, rf.ballY, 0);
+        this.ballMeshGroup.rotation.set(rf.ballRotX, 0, rf.ballRotZ);
+        this.hexSharedUniforms.uBallPos.value.set(rf.ballX, rf.ballY, 0);
+        // Dramatic tight slow-mo replay zoom focused on the ball!
+        const rSmooth = Math.min(1, dt * 6.5);
+        this.camTarget.x += (rf.ballX * 0.72 - this.camTarget.x) * rSmooth;
+        this.camTarget.y += (Math.max(5.5, rf.ballY * 0.75 + 1.5) - this.camTarget.y) * rSmooth;
+        this.camPos.x += (this.camTarget.x * 0.9 - this.camPos.x) * rSmooth;
+        this.camPos.y += (this.camTarget.y + 1.0 - this.camPos.y) * rSmooth;
+        this.camPos.z += (21.5 - this.camPos.z) * rSmooth;
+        this.camera.position.set(this.camPos.x, this.camPos.y, this.camPos.z);
+        this.camera.lookAt(this.camTarget.x, this.camTarget.y - 0.2, 0);
+        this.renderFrame();
+        return;
+      }
+    } else if (state.phase !== 'goal') {
+      if (this.replayActive) {
+        this.replayActive = false;
+        this.replayFrames.length = 0;
+      }
+    }
+
     const activeIds = new Set<string>();
     let focusCar: CarState | null = null;
 
@@ -2165,9 +2331,14 @@ export class Renderer3D {
         }
       }
 
-      vis.root.visible = true;
-      vis.shadowBlob.visible = true;
-      vis.nameSprite.visible = true;
+      const isDemolished = (car.respawnTimer ?? 0) > 0;
+      vis.root.visible = !isDemolished;
+      vis.shadowBlob.visible = !isDemolished;
+      vis.nameSprite.visible = !isDemolished;
+      if (isDemolished) {
+        vis.boostRibbonMesh.visible = false;
+        continue;
+      }
 
       vis.root.position.set(car.x, car.y, 0);
       vis.root.rotation.set(0, 0, car.angle);

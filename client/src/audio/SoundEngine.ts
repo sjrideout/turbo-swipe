@@ -7,12 +7,14 @@ type SfxName =
   | 'hit-soft'
   | 'hit-power'
   | 'flip-reset'
+  | 'callout'
   | 'post-clang'
   | 'countdown'
   | 'kickoff'
   | 'boost-ignite'
   | 'boost-loop'
-  | 'goal-explosion';
+  | 'goal-explosion'
+  | 'demo-boom';
 
 const SFX_LIST: SfxName[] = [
   'jump',
@@ -20,12 +22,14 @@ const SFX_LIST: SfxName[] = [
   'hit-soft',
   'hit-power',
   'flip-reset',
+  'callout',
   'post-clang',
   'countdown',
   'kickoff',
   'boost-ignite',
   'boost-loop',
   'goal-explosion',
+  'demo-boom',
 ];
 
 interface TrackManifest {
@@ -136,21 +140,37 @@ export class SoundEngine {
   }
 
   private buildAudioGraph(ac: AudioContext): void {
+    // Master Studio Glue Compressor (keeps Lyria music & SFX seamlessly glued with zero clipping!)
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -10;
+    comp.knee.value = 18;
+    comp.ratio.value = 4.0;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.16;
+    comp.connect(ac.destination);
+
     this.masterGain = ac.createGain();
     this.masterGain.gain.value = this.muted ? 0 : 1;
-    this.masterGain.connect(ac.destination);
+    this.masterGain.connect(comp);
 
     this.musicDuck = ac.createGain();
     this.musicDuck.gain.value = 1;
     this.musicDuck.connect(this.masterGain);
 
+    // Richer music level so Lyria tracks lead the vibe cleanly
     this.musicBus = ac.createGain();
-    this.musicBus.gain.value = this.musicVol * 0.45;
+    this.musicBus.gain.value = this.musicVol * 0.72;
     this.musicBus.connect(this.musicDuck);
 
+    // Warm low-pass filter on SFX bus so effects sit smoothly inside the EDM soundtrack
+    const sfxWarm = ac.createBiquadFilter();
+    sfxWarm.type = 'lowpass';
+    sfxWarm.frequency.value = 6400;
+    sfxWarm.connect(this.masterGain);
+
     this.sfxGain = ac.createGain();
-    this.sfxGain.gain.value = this.sfxVol * 0.88;
-    this.sfxGain.connect(this.masterGain);
+    this.sfxGain.gain.value = this.sfxVol * 0.56;
+    this.sfxGain.connect(sfxWarm);
 
     this.boostLoopGain = ac.createGain();
     this.boostLoopGain.gain.value = 0.0001;
@@ -227,12 +247,12 @@ export class SoundEngine {
     if (!this.ctx || !this.boostLoopGain) return;
     const now = this.ctx.currentTime;
     if (active && !this.wasBoosting && !this.muted) {
-      this.playBuffer('boost-ignite', 0.65, 0.05);
+      this.playBuffer('boost-ignite', 0.48, 0.05);
     }
     this.wasBoosting = active;
 
-    const targetGain = active && !this.muted ? 0.55 : 0.0001;
-    this.boostLoopGain.gain.setTargetAtTime(targetGain, now, 0.035);
+    const targetGain = active && !this.muted ? 0.30 : 0.0001;
+    this.boostLoopGain.gain.setTargetAtTime(targetGain, now, 0.045);
     if (this.boostLoopSrc) {
       this.boostLoopSrc.playbackRate.setTargetAtTime(0.88 + speedRatio * 0.44, now, 0.06);
     }
@@ -443,12 +463,12 @@ export class SoundEngine {
 
   setMusicVolume(v: number): void {
     this.musicVol = Math.max(0, Math.min(1, v));
-    if (this.musicBus) this.musicBus.gain.value = this.musicVol * 0.45;
+    if (this.musicBus) this.musicBus.gain.value = this.musicVol * 0.72;
   }
 
   setSfxVolume(v: number): void {
     this.sfxVol = Math.max(0, Math.min(1, v));
-    if (this.sfxGain) this.sfxGain.gain.value = this.sfxVol * 0.88;
+    if (this.sfxGain) this.sfxGain.gain.value = this.sfxVol * 0.56;
   }
 
   toggleMute(): boolean {
@@ -488,8 +508,15 @@ export class SoundEngine {
           this.playBuffer('kickoff', 0.9, 0.01);
           break;
         case 'goal':
-          this.duckMusic(6.5, 1.4);
-          this.playBuffer('goal-explosion', 1.0, 0.02);
+          this.duckMusic(5.0, 1.25);
+          this.playBuffer('goal-explosion', 0.95, 0.02);
+          break;
+        case 'demo':
+          this.duckMusic(4.5, 0.55);
+          this.playBuffer('demo-boom', 0.95, 0.04);
+          break;
+        case 'callout':
+          this.playBuffer('callout', 0.72, 0.02);
           break;
         case 'overtime':
           this.setMood('overtime');
