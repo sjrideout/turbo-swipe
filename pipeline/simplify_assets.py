@@ -171,15 +171,20 @@ def generate_wrap_uvs(obj):
     for poly in mesh.polygons:
         n = poly.normal
         is_top = abs(n.z) > 0.65
+        is_back_side = n.y > 0.0
         for li in poly.loop_indices:
             v = verts[mesh.loops[li].vertex_index].co
-            u = (v.x - min_x) / span_x
+            u_raw = (v.x - min_x) / span_x
             if is_top:
-                # Map roof/hood across upper racing-stripe band (v in [0.55, 0.98])
-                vv = 0.55 + ((v.y - min_y) / span_y) * 0.43
+                # Top roof/hood stripe band -> v in [0.02, 0.45] (top of canvas with flipY=false!)
+                u = u_raw
+                vv = 0.02 + ((v.y - min_y) / span_y) * 0.43
             else:
-                # Map sides cleanly to sponsor/number band (v in [0.05, 0.54])
-                vv = 0.05 + ((v.z - min_z) / span_z) * 0.49
+                # Side door sponsor band -> v in [0.52, 0.96] (bottom of canvas, top-of-door at smaller v!)
+                # Mirror u on opposite side so 67LORD / LAVATRICE reads left-to-right on BOTH sides!
+                u = (1.0 - u_raw) if is_back_side else u_raw
+                z_norm = (v.z - min_z) / span_z
+                vv = 0.96 - z_norm * 0.44
             uv_layer.data[li].uv = (u, vv)
 
 
@@ -315,15 +320,15 @@ def join_group(group, name):
 
 def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), scale=1.0):
     created = []
-    # Add smooth thrusters (16-segment cones)
+    # Add smooth thrusters (16-segment dark housing cones + bright recessed glowing plasma cores facing -X!)
     for i, y_off in enumerate(y_offsets):
         bpy.ops.mesh.primitive_cone_add(
             vertices=16,
-            radius1=0.115 * scale,
-            radius2=0.075 * scale,
+            radius1=0.125 * scale,
+            radius2=0.095 * scale,
             depth=0.22 * scale,
             location=(car_min_x - 0.06 * scale, y_off, car_z_mid),
-            rotation=(0.0, math.pi / 2.0, 0.0),
+            rotation=(0.0, -math.pi / 2.0, 0.0),
         )
         nozzle = bpy.context.active_object
         nozzle.name = f"thruster_nozzle_{i}"
@@ -333,9 +338,9 @@ def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), sc
 
         bpy.ops.mesh.primitive_cylinder_add(
             vertices=16,
-            radius=0.082 * scale,
-            depth=0.05 * scale,
-            location=(car_min_x - 0.14 * scale, y_off, car_z_mid),
+            radius=0.092 * scale,
+            depth=0.06 * scale,
+            location=(car_min_x - 0.165 * scale, y_off, car_z_mid),
             rotation=(0.0, math.pi / 2.0, 0.0),
         )
         core = bpy.context.active_object
@@ -521,6 +526,12 @@ def build_monster_wheel(name, x_pos, radius, width, mats):
     parts.append(axle)
 
     w = join_group(parts, name)
+    # CRITICAL: Apply world transform so the joined axle's pivot sits dead-center at (0, 0, 0),
+    # NOT offset to the first tire at y = -0.68!
+    bpy.ops.object.select_all(action="DESELECT")
+    w.select_set(True)
+    bpy.context.view_layer.objects.active = w
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     w.location = (x_pos, 0.0, radius)
     return w
 

@@ -198,6 +198,7 @@ export function getCarWrapTexture(wrapId: string | undefined, paintHex: string):
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.flipY = false; // Match glTF UV convention (v=0 at top, v=1 at bottom) so text & decals are right-side-up!
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
   tex.generateMipmaps = true;

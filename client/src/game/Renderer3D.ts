@@ -1199,7 +1199,7 @@ export class Renderer3D {
     if (this.carTemplates.has(modelId) || this.loadingModels.has(modelId)) return;
     this.loadingModels.add(modelId);
     this.loader.load(
-      `models/${modelId}.glb?v=2`,
+      `models/${modelId}.glb?v=3`,
       (gltf) => {
         gltf.scene.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(gltf.scene);
