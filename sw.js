@@ -1,0 +1,8 @@
+const NAME = 'turbo-swipe-2a23c29bfa', FILES = ["./","assets/index-BGBpMbCn.js","assets/index-Cgb2HnVA.css","audio/arena-theme.mp3","audio/menu-theme.mp3","audio/overtime-theme.mp3","audio/sfx/boost-ignite.mp3","audio/sfx/boost-loop.mp3","audio/sfx/callout.mp3","audio/sfx/countdown.mp3","audio/sfx/demo-boom.mp3","audio/sfx/dodge.mp3","audio/sfx/flip-reset.mp3","audio/sfx/goal-explosion.mp3","audio/sfx/hit-power.mp3","audio/sfx/hit-soft.mp3","audio/sfx/jump.mp3","audio/sfx/kickoff.mp3","audio/sfx/post-clang.mp3","audio/tracks.json","draco/draco_decoder.wasm","draco/draco_wasm_wrapper.js","manifest.webmanifest","models/apex-gt.glb","models/ball.glb","models/hex-crawler.glb","models/hyper-viper.glb","models/interceptor.glb","models/manifest.json","models/mega-hummer.glb","models/octane-sedan.glb","models/titan-suv.glb","models/turbo-hatch.glb","wraps/67lord-rough.webp","wraps/banana-thief-rough.webp","wraps/cyber-67-rough.webp","wraps/fridge-war-rough.webp","wraps/lavatrice-rough.webp"];
+self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('turbo-swipe-') && k !== NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/') || url.pathname.includes('/ws/') || url.pathname.endsWith('/health')) return;
+  e.respondWith(caches.open(NAME).then(c => c.match(e.request, { ignoreSearch: true })).then(r => r || fetch(e.request)));
+});

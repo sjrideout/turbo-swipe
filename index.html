@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Turbo Swipe" />
+    <meta name="theme-color" content="#070520" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>TURBO SWIPE — 67LORD Rocket Arena</title>
+    <script type="module" crossorigin src="./assets/index-BGBpMbCn.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Cgb2HnVA.css">
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D Arena Canvas -->
+      <canvas id="game-canvas" aria-label="Turbo Swipe 3D Arena"></canvas>
+
+      <!-- First-Load Boot Progress Overlay -->
+      <div id="boot-loader" class="boot-loader" role="status" aria-live="polite">
+        <div class="boot-card">
+          <span class="boot-kicker">67LORD ARENA • SEASON 1</span>
+          <h1 class="boot-title">TURBO <span>SWIPE</span></h1>
+          <div class="boot-bar-track" aria-hidden="true">
+            <div id="boot-bar-fill" class="boot-bar-fill"></div>
+          </div>
+          <div class="boot-meta">
+            <span id="boot-status">Initializing Arena...</span>
+            <span id="boot-pct">5%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Portrait Orientation Hint -->
+      <div id="rotate-banner" class="rotate-banner" hidden>
+        <div class="rotate-card">
+          <div class="rotate-icon" aria-hidden="true">📱↻</div>
+          <h2>Rotate to Landscape</h2>
+          <p>Best played in widescreen landscape.</p>
+          <button type="button" id="btn-dismiss-rotate" class="btn btn-ghost">Play Portrait Anyway</button>
+        </div>
+      </div>
+
+      <!-- HOME / TITLE OVERLAY -->
+      <section id="home-overlay" class="home-overlay">
+        <header class="home-top-bar">
+          <div class="brand-lockup">
+            <h1 class="brand-title">TURBO <span>SWIPE</span></h1>
+            <div class="home-car-caption">
+              <span id="home-car-badge" class="car-badge">SUPER</span>
+              <strong id="home-car-name">Apex GT</strong>
+              <span id="home-car-desc" class="car-meta">67LORD Pro</span>
+            </div>
+          </div>
+
+          <div class="home-top-actions">
+            <div class="home-diff-bar" role="group" aria-label="Bot Difficulty">
+              <span class="diff-label">BOT</span>
+              <button type="button" class="diff-chip active" data-home-diff="chill">CHILL</button>
+              <button type="button" class="diff-chip" data-home-diff="rookie">ROOKIE</button>
+              <button type="button" class="diff-chip" data-home-diff="pro">PRO</button>
+              <button type="button" class="diff-chip" data-home-diff="allstar">ALL-STAR</button>
+            </div>
+            <div class="pilot-pill">
+              <label class="sr-only" for="pilot-name-input">Pilot Name</label>
+              <input id="pilot-name-input" type="text" maxlength="16" value="ACE PILOT" placeholder="Pilot Name" />
+            </div>
+            <button type="button" id="btn-open-settings" class="icon-btn" aria-label="Game Settings">⚙️</button>
+          </div>
+        </header>
+
+        <footer class="home-bottom-bar">
+          <div class="mode-grid">
+            <button type="button" id="btn-play-1v1" class="play-card play-primary">
+              <strong>1v1 BOT</strong>
+              <span id="play-1v1-sub" class="play-sub">2:00 • Chill</span>
+            </button>
+            <button type="button" id="btn-play-2v2" class="play-card play-cyan">
+              <strong>2v2 DOUBLES</strong>
+              <span class="play-sub">Team Arena</span>
+            </button>
+            <button type="button" id="btn-play-online" class="play-card play-orange">
+              <strong>ONLINE</strong>
+              <span class="play-sub">Rooms &amp; Quick</span>
+            </button>
+            <button type="button" id="btn-play-freeplay" class="play-card play-ghost">
+              <strong>FREEPLAY</strong>
+              <span class="play-sub">Training</span>
+            </button>
+            <button type="button" id="btn-open-garage" class="play-card play-garage">
+              <strong>GARAGE</strong>
+              <span class="play-sub">Cars &amp; Wraps</span>
+            </button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- IN-MATCH HUD -->
+      <section id="hud-overlay" class="hud-overlay" hidden>
+        <header class="hud-top">
+          <div class="hud-left-controls">
+            <button type="button" id="btn-hud-menu" class="hud-chip-btn" aria-label="Exit to Menu">✕ MENU</button>
+            <span id="hud-ping" class="hud-pill" hidden>0 ms</span>
+          </div>
+
+          <div class="scoreboard" aria-live="polite">
+            <div class="score-side score-blue">
+              <span class="team-label">BLUE</span>
+              <span id="score-blue" class="score-num">0</span>
+            </div>
+            <div class="score-clock">
+              <span id="match-timer" class="timer-text">2:00</span>
+              <span id="match-sub" class="timer-sub">1V1</span>
+            </div>
+            <div class="score-side score-orange">
+              <span id="score-orange" class="score-num">0</span>
+              <span class="team-label">ORANGE</span>
+            </div>
+          </div>
+
+          <div class="hud-right-controls">
+            <button type="button" id="btn-quick-chat-toggle" class="hud-chip-btn" aria-label="Quick Chat">💬</button>
+            <button type="button" id="btn-hud-reset" class="hud-chip-btn" aria-label="Reset Ball" hidden>↻ RESET</button>
+            <button type="button" id="btn-hud-audio" class="hud-chip-btn" aria-label="Toggle Sound">🔊</button>
+          </div>
+        </header>
+
+        <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
+        <div id="quick-chat-bar" class="quick-chat-bar" hidden></div>
+
+        <div id="center-banner" class="center-banner" hidden>
+          <div id="banner-kicker" class="banner-kicker"></div>
+          <div id="banner-main" class="banner-main"></div>
+          <div id="banner-sub" class="banner-sub"></div>
+        </div>
+
+        <!-- Instant Goal Replay Pill -->
+        <div id="replay-badge" class="replay-badge" hidden>
+          <span class="replay-dot" aria-hidden="true"></span>
+          <span>INSTANT REPLAY</span>
+          <small id="replay-scorer"></small>
+        </div>
+
+        <div id="postmatch-card" class="postmatch-card" hidden>
+          <div id="pm-result" class="pm-result">VICTORY!</div>
+          <div id="pm-score" class="pm-score">3 - 1</div>
+          <div id="pm-stats" class="pm-stats"></div>
+          <div class="pm-actions">
+            <button type="button" id="btn-rematch" class="btn btn-primary">REMATCH</button>
+            <button type="button" id="btn-pm-menu" class="btn btn-ghost">MAIN MENU</button>
+          </div>
+        </div>
+
+        <!-- Boost Meter -->
+        <div class="boost-meter-wrap" aria-label="Boost Meter">
+          <div class="boost-bar-track">
+            <div id="boost-bar-fill" class="boost-bar-fill"></div>
+          </div>
+          <div class="boost-meta">
+            <span id="boost-value">100</span>
+            <span id="flip-pill" class="flip-pill ready">FLIP READY</span>
+          </div>
+        </div>
+
+        <!-- Touch Controls (Rocket League Sideswipe Ergonomics) -->
+        <div id="touch-layer" class="touch-layer">
+          <div id="joystick-zone" class="joystick-zone" aria-label="Movement Joystick">
+            <div id="joystick-base" class="joystick-base">
+              <div id="joystick-arrow" class="joystick-arrow" aria-hidden="true"></div>
+              <div id="joystick-knob" class="joystick-knob"></div>
+            </div>
+          </div>
+
+          <div id="action-cluster" class="action-cluster">
+            <button type="button" id="btn-air-roll" class="touch-btn touch-roll" aria-label="Air Roll">
+              <span>ROLL</span>
+              <small>180°</small>
+            </button>
+            <button type="button" id="btn-air-jump-boost" class="touch-btn touch-combo" aria-label="Boosted Jump">
+              <span>FAST</span>
+              <small>AERIAL</small>
+            </button>
+            <button type="button" id="btn-jump" class="touch-btn touch-jump" aria-label="Jump and Dodge Flip">
+              <span>JUMP</span>
+              <small>FLIP</small>
+            </button>
+            <button type="button" id="btn-boost" class="touch-btn touch-boost" aria-label="Rocket Boost Flight">
+              <span>BOOST</span>
+              <small>FLY</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="desktop-hint">
+          WASD / Arrows: Drive &amp; Aim • Space: Jump / Flip • Shift: Boost Fly • E: Fast Aerial • Q: Air Roll
+        </div>
+      </section>
+
+      <!-- GARAGE MODAL -->
+      <dialog id="garage-dialog" class="modal-dialog" closedby="any" aria-labelledby="garage-title">
+        <div class="modal-shell">
+          <header class="modal-header">
+            <div>
+              <span class="modal-kicker">67LORD CUSTOM SHOP</span>
+              <h1 id="garage-title">Garage &amp; Loadout</h1>
+            </div>
+            <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Close Garage" autofocus>✕</button>
+          </header>
+
+          <div class="modal-body garage-body">
+            <div class="garage-section">
+              <h2>Vehicles</h2>
+              <div id="garage-car-grid" class="car-grid"></div>
+            </div>
+
+            <div class="garage-section">
+              <h2>Sponsor Wrap</h2>
+              <div id="garage-wrap-row" class="pill-row"></div>
+            </div>
+
+            <div class="garage-section">
+              <h2>Base Paint</h2>
+              <div id="garage-paint-row" class="swatch-row"></div>
+            </div>
+
+            <div class="garage-section">
+              <h2>Boost Trail</h2>
+              <div id="garage-boost-row" class="swatch-row"></div>
+            </div>
+
+            <div class="garage-section">
+              <h2>Goal Explosion</h2>
+              <div id="garage-explosion-row" class="pill-row"></div>
+            </div>
+
+            <div class="garage-section">
+              <h2>Bot Difficulty</h2>
+              <div id="garage-diff-row" class="pill-row">
+                <button type="button" class="seg-btn active" data-diff="chill">Chill</button>
+                <button type="button" class="seg-btn" data-diff="rookie">Rookie</button>
+                <button type="button" class="seg-btn" data-diff="pro">Pro</button>
+                <button type="button" class="seg-btn" data-diff="allstar">All-Star</button>
+              </div>
+            </div>
+          </div>
+
+          <footer class="modal-footer">
+            <button type="button" class="btn btn-primary" data-close-dialog>DONE</button>
+          </footer>
+        </div>
+      </dialog>
+
+      <!-- MULTIPLAYER LOBBY MODAL -->
+      <dialog id="lobby-dialog" class="modal-dialog" closedby="any" aria-labelledby="lobby-title">
+        <div class="modal-shell">
+          <header class="modal-header">
+            <div>
+              <span class="modal-kicker">PLAY WITH FRIENDS</span>
+              <h1 id="lobby-title">Online Lobbies</h1>
+            </div>
+            <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Close Lobby" autofocus>✕</button>
+          </header>
+
+          <div class="modal-body lobby-body">
+            <div class="server-bar">
+              <label for="server-url-input">Server Address</label>
+              <div class="server-input-row">
+                <input
+                  id="server-url-input"
+                  type="url"
+                  placeholder="Leave blank for local, or paste your hosted server URL"
+                />
+                <button type="button" id="btn-refresh-rooms" class="btn btn-ghost">Connect</button>
+              </div>
+              <div id="server-status" class="server-status">Connecting...</div>
+            </div>
+
+            <div id="lobby-browser-view">
+              <div class="lobby-actions-row">
+                <button type="button" id="btn-quickmatch-1v1" class="btn btn-primary">⚡ Quick Match 1v1</button>
+                <button type="button" id="btn-quickmatch-2v2" class="btn btn-cyan">⚡ Quick Match 2v2</button>
+                <button type="button" id="btn-create-room" class="btn btn-orange">+ Create Room</button>
+              </div>
+
+              <div class="join-code-row">
+                <label class="sr-only" for="room-code-input">Room Code</label>
+                <input id="room-code-input" type="text" maxlength="6" placeholder="ENTER 4-LETTER CODE" />
+                <button type="button" id="btn-join-code" class="btn btn-ghost">Join Code</button>
+              </div>
+
+              <div class="room-list-header">
+                <h2>Open Rooms</h2>
+                <button type="button" id="btn-reload-list" class="btn-link">Refresh</button>
+              </div>
+              <div id="public-room-list" class="room-list"></div>
+            </div>
+
+            <div id="lobby-room-view" hidden>
+              <div class="room-banner">
+                <div>
+                  <span class="room-code-label">ROOM CODE</span>
+                  <strong id="active-room-code" class="room-code-big">----</strong>
+                </div>
+                <div class="room-toggles">
+                  <button type="button" id="btn-toggle-mode" class="seg-btn">1v1</button>
+                  <button type="button" id="btn-toggle-bots" class="seg-btn active">Bots: ON</button>
+                </div>
+                <button type="button" id="btn-leave-room" class="btn btn-ghost">Leave</button>
+              </div>
+
+              <div class="teams-grid">
+                <div class="team-col team-blue-col">
+                  <div class="team-col-head">
+                    <h3>BLUE TEAM</h3>
+                    <button type="button" id="btn-join-blue" class="btn-mini">Switch</button>
+                  </div>
+                  <ul id="lobby-blue-list" class="player-list"></ul>
+                </div>
+                <div class="team-col team-orange-col">
+                  <div class="team-col-head">
+                    <h3>ORANGE TEAM</h3>
+                    <button type="button" id="btn-join-orange" class="btn-mini">Switch</button>
+                  </div>
+                  <ul id="lobby-orange-list" class="player-list"></ul>
+                </div>
+              </div>
+
+              <div class="room-start-bar">
+                <button type="button" id="btn-lobby-ready" class="btn btn-cyan">READY UP</button>
+                <button type="button" id="btn-lobby-start" class="btn btn-primary">START MATCH</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </dialog>
+
+      <!-- SETTINGS MODAL -->
+      <dialog id="settings-dialog" class="modal-dialog" closedby="any" aria-labelledby="settings-title">
+        <div class="modal-shell">
+          <header class="modal-header">
+            <div>
+              <span class="modal-kicker">AUDIO &amp; CONTROLS</span>
+              <h1 id="settings-title">Game Settings</h1>
+            </div>
+            <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="Close Settings" autofocus>✕</button>
+          </header>
+
+          <div class="modal-body settings-body">
+            <div class="setting-row">
+              <div>
+                <strong>Music Volume</strong>
+                <div class="setting-sub">Arena soundtrack</div>
+              </div>
+              <input id="range-music" type="range" min="0" max="100" value="62" aria-label="Music Volume" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Sound Effects</strong>
+                <div class="setting-sub">Boost jets, impacts, flip resets &amp; goal horn</div>
+              </div>
+              <input id="range-sfx" type="range" min="0" max="100" value="85" aria-label="SFX Volume" />
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Graphics Quality</strong>
+                <div class="setting-sub">Shadows, reflections &amp; detail</div>
+              </div>
+              <div class="pill-row">
+                <button type="button" class="seg-btn" data-gfx="balanced">Eco</button>
+                <button type="button" class="seg-btn active" data-gfx="ultra">Ultra</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Fast Aerial Button</strong>
+                <div class="setting-sub">Dedicated Jump + Boost touch button</div>
+              </div>
+              <label class="switch-label">
+                <input id="toggle-fast-aerial" type="checkbox" checked />
+                <span>Enabled</span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Air Roll Button</strong>
+                <div class="setting-sub">Tap ROLL or double-tap left stick to spin</div>
+              </div>
+              <label class="switch-label">
+                <input id="toggle-air-roll" type="checkbox" checked />
+                <span>Enabled</span>
+              </label>
+            </div>
+          </div>
+
+          <footer class="modal-footer">
+            <button type="button" class="btn btn-primary" data-close-dialog>SAVE</button>
+          </footer>
+        </div>
+      </dialog>
+    </div>
+
+  </body>
+</html>

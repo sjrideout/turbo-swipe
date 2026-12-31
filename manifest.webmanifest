@@ -1,0 +1,11 @@
+{
+  "name": "Turbo Swipe — 3D Rocket Arena",
+  "short_name": "Turbo Swipe",
+  "description": "High-speed 3D mobile car soccer optimized for iPhone 17+ ProMotion 120Hz.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050816",
+  "theme_color": "#050816",
+  "categories": ["games", "sports", "action"]
+}

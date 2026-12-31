@@ -1,0 +1,24 @@
+{
+  "generator": "Google Lyria (Gemini Music)",
+  "padSeconds": 0.25,
+  "tracks": {
+    "menu": {
+      "url": "audio/menu-theme.mp3",
+      "title": "Grand Final Approach",
+      "loopSeconds": 79.6,
+      "lufs": -19
+    },
+    "arena": {
+      "url": "audio/arena-theme.mp3",
+      "title": "Midfield Collision",
+      "loopSeconds": 119.5,
+      "lufs": -16
+    },
+    "overtime": {
+      "url": "audio/overtime-theme.mp3",
+      "title": "Iron Velocity",
+      "loopSeconds": 71.8,
+      "lufs": -15
+    }
+  }
+}
