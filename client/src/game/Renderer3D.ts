@@ -1199,7 +1199,7 @@ export class Renderer3D {
     if (this.carTemplates.has(modelId) || this.loadingModels.has(modelId)) return;
     this.loadingModels.add(modelId);
     this.loader.load(
-      `models/${modelId}.glb`,
+      `models/${modelId}.glb?v=2`,
       (gltf) => {
         gltf.scene.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(gltf.scene);
@@ -1462,20 +1462,40 @@ export class Renderer3D {
               name: std.name,
               color: wrapTex ? new THREE.Color('#ffffff') : paintColor,
               map: wrapTex,
-              metalness: wrapTex ? 0.48 : 0.64,
-              roughness: 0.18,
-              clearcoat: 1.0,
-              clearcoatRoughness: 0.07,
-              flatShading: !wrapTex,
+              metalness: wrapTex ? 0.36 : 0.52,
+              roughness: 0.25,
+              clearcoat: 0.85,
+              clearcoatRoughness: 0.14,
+              flatShading: false,
             });
           }
           if (std.name.includes('CarGlass')) {
             return new THREE.MeshPhysicalMaterial({
               name: std.name,
               color: new THREE.Color('#091326'),
-              metalness: 0.92,
-              roughness: 0.06,
-              clearcoat: 1.0,
+              metalness: 0.88,
+              roughness: 0.08,
+              clearcoat: 0.9,
+              clearcoatRoughness: 0.08,
+              flatShading: false,
+            });
+          }
+          if (std.name.includes('CarTire')) {
+            return new THREE.MeshStandardMaterial({
+              name: std.name,
+              color: new THREE.Color('#141720'),
+              metalness: 0.04,
+              roughness: 0.86,
+              flatShading: false,
+            });
+          }
+          if (std.name.includes('CarRim')) {
+            return new THREE.MeshStandardMaterial({
+              name: std.name,
+              color: new THREE.Color('#dce3ee'),
+              metalness: 0.88,
+              roughness: 0.2,
+              flatShading: false,
             });
           }
           if (std.name.includes('CarThrusterGlow')) {

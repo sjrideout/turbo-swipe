@@ -18,9 +18,11 @@ export function getCarWrapTexture(wrapId: string | undefined, paintHex: string):
   if (cached) return cached;
 
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
+  c.width = 1024;
+  c.height = 1024;
   const ctx = c.getContext('2d')!;
+  // Scale coordinate space 2x so all vector wraps render at razor-sharp 1024x1024 resolution!
+  ctx.scale(2, 2);
 
   // Base metallic paint fill
   ctx.fillStyle = paintHex;
@@ -197,7 +199,10 @@ export function getCarWrapTexture(wrapId: string | undefined, paintHex: string):
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   wrapCache.set(key, tex);

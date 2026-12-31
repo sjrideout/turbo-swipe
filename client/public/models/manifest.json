@@ -8,10 +8,10 @@
       "source": "Quaternius Realistic Car Pack (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 3078,
-      "trisAfter": 1200,
-      "reductionPct": 61.0,
+      "trisAfter": 2834,
+      "reductionPct": 7.9,
       "bytesBefore": 75180,
-      "bytesAfter": 110072
+      "bytesAfter": 163988
     },
     {
       "id": "hyper-viper",
@@ -20,10 +20,10 @@
       "source": "Quaternius Realistic Car Pack (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 3148,
-      "trisAfter": 1224,
-      "reductionPct": 61.1,
+      "trisAfter": 2898,
+      "reductionPct": 7.9,
       "bytesBefore": 76044,
-      "bytesAfter": 138696
+      "bytesAfter": 200192
     },
     {
       "id": "interceptor",
@@ -32,10 +32,10 @@
       "source": "Quaternius Realistic Car Pack (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 3232,
-      "trisAfter": 1246,
-      "reductionPct": 61.4,
+      "trisAfter": 2940,
+      "reductionPct": 9.0,
       "bytesBefore": 79948,
-      "bytesAfter": 141600
+      "bytesAfter": 202300
     },
     {
       "id": "octane-sedan",
@@ -44,10 +44,10 @@
       "source": "Kenney Car Kit 3.1 (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2088,
-      "trisAfter": 953,
-      "reductionPct": 54.4,
+      "trisAfter": 2131,
+      "reductionPct": -2.1,
       "bytesBefore": 177676,
-      "bytesAfter": 90164
+      "bytesAfter": 95448
     },
     {
       "id": "turbo-hatch",
@@ -56,10 +56,10 @@
       "source": "Kenney Car Kit 3.1 (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2088,
-      "trisAfter": 954,
-      "reductionPct": 54.3,
+      "trisAfter": 2132,
+      "reductionPct": -2.1,
       "bytesBefore": 197804,
-      "bytesAfter": 91492
+      "bytesAfter": 96632
     },
     {
       "id": "titan-suv",
@@ -68,10 +68,10 @@
       "source": "Kenney Car Kit 3.1 (CC0 1.0)",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2086,
-      "trisAfter": 937,
-      "reductionPct": 55.1,
+      "trisAfter": 2129,
+      "reductionPct": -2.1,
       "bytesBefore": 175908,
-      "bytesAfter": 90332
+      "bytesAfter": 94732
     },
     {
       "id": "mega-hummer",
@@ -80,10 +80,10 @@
       "source": "CC0 Kenney SUV + Blender Monster Truck Lift",
       "license": "CC0 1.0 Universal",
       "trisBefore": 2086,
-      "trisAfter": 1461,
-      "reductionPct": 30.0,
+      "trisAfter": 2791,
+      "reductionPct": -33.8,
       "bytesBefore": 175908,
-      "bytesAfter": 107796
+      "bytesAfter": 148316
     },
     {
       "id": "hex-crawler",
@@ -91,11 +91,11 @@
       "file": "models/hex-crawler.glb",
       "source": "Custom Blender 6-Legged Mech Walker (CC0)",
       "license": "CC0 1.0 Universal",
-      "trisBefore": 784,
-      "trisAfter": 784,
+      "trisBefore": 3612,
+      "trisAfter": 3612,
       "reductionPct": 0.0,
-      "bytesBefore": 69220,
-      "bytesAfter": 69220
+      "bytesBefore": 124752,
+      "bytesAfter": 124752
     }
   ],
   "props": {

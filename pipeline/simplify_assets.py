@@ -32,8 +32,8 @@ CARS = [
         "name": "Apex GT",
         "source": "Quaternius Realistic Car Pack (CC0 1.0)",
         "path": os.path.join(RAW_DIR, "quaternius", "SportsCar.fbx"),
-        "body_ratio": 0.45,
-        "wheel_ratio": 0.28,
+        "body_ratio": 0.76,
+        "wheel_ratio": 0.92,
         "primary_mats": {"Orange", "DarkOrange"},
         "accent_mats": {"Grey"},
         "glass_mats": {"Windows"},
@@ -47,8 +47,8 @@ CARS = [
         "name": "Hyper Viper",
         "source": "Quaternius Realistic Car Pack (CC0 1.0)",
         "path": os.path.join(RAW_DIR, "quaternius", "SportsCar2.fbx"),
-        "body_ratio": 0.44,
-        "wheel_ratio": 0.28,
+        "body_ratio": 0.76,
+        "wheel_ratio": 0.92,
         "primary_mats": {"White"},
         "accent_mats": {"Grey"},
         "glass_mats": {"Windows"},
@@ -62,8 +62,8 @@ CARS = [
         "name": "Interceptor",
         "source": "Quaternius Realistic Car Pack (CC0 1.0)",
         "path": os.path.join(RAW_DIR, "quaternius", "Cop.fbx"),
-        "body_ratio": 0.44,
-        "wheel_ratio": 0.28,
+        "body_ratio": 0.76,
+        "wheel_ratio": 0.92,
         "primary_mats": {"White", "BlueLights"},
         "accent_mats": {"Grey", "WhiteLights"},
         "glass_mats": {"Windows"},
@@ -77,8 +77,8 @@ CARS = [
         "name": "Octane RS",
         "source": "Kenney Car Kit 3.1 (CC0 1.0)",
         "path": os.path.join(RAW_DIR, "kenney", "sedan-sports.glb"),
-        "body_ratio": 0.60,
-        "wheel_ratio": 0.30,
+        "body_ratio": 0.85,
+        "wheel_ratio": 0.95,
         "is_kenney": True,
     },
     {
@@ -86,8 +86,8 @@ CARS = [
         "name": "Turbo Hatch",
         "source": "Kenney Car Kit 3.1 (CC0 1.0)",
         "path": os.path.join(RAW_DIR, "kenney", "hatchback-sports.glb"),
-        "body_ratio": 0.60,
-        "wheel_ratio": 0.30,
+        "body_ratio": 0.85,
+        "wheel_ratio": 0.95,
         "is_kenney": True,
     },
     {
@@ -95,8 +95,8 @@ CARS = [
         "name": "Titan SUV",
         "source": "Kenney Car Kit 3.1 (CC0 1.0)",
         "path": os.path.join(RAW_DIR, "kenney", "suv-luxury.glb"),
-        "body_ratio": 0.58,
-        "wheel_ratio": 0.30,
+        "body_ratio": 0.85,
+        "wheel_ratio": 0.95,
         "is_kenney": True,
     },
 ]
@@ -183,19 +183,36 @@ def generate_wrap_uvs(obj):
             uv_layer.data[li].uv = (u, vv)
 
 
-def simplify_mesh(obj, ratio):
+def smooth_with_creases(obj, split_angle_deg=38.0):
+    """
+    Smooth-shades curved car panels & circular tires while keeping crisp automotive
+    body creases (pillars, bumpers, tire sidewalls) sharp via Edge Split!
+    Eliminates faceted triangle glare under high-gloss clearcoat reflections.
+    """
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.shade_smooth()
+    es = obj.modifiers.new(name="EdgeSplit", type="EDGE_SPLIT")
+    es.use_edge_angle = True
+    es.split_angle = math.radians(split_angle_deg)
+    bpy.ops.object.modifier_apply(modifier=es.name)
+    obj.select_set(False)
+
+
+def simplify_mesh(obj, ratio, split_angle_deg=38.0):
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
     weld = obj.modifiers.new(name="Weld", type="WELD")
-    weld.merge_threshold = 0.0025
+    weld.merge_threshold = 0.002
     bpy.ops.object.modifier_apply(modifier=weld.name)
-    dec = obj.modifiers.new(name="Decimate", type="DECIMATE")
-    dec.decimate_type = "COLLAPSE"
-    dec.ratio = ratio
-    dec.use_collapse_triangulate = True
-    bpy.ops.object.modifier_apply(modifier=dec.name)
-    bpy.ops.object.shade_flat()
+    if ratio < 0.98:
+        dec = obj.modifiers.new(name="Decimate", type="DECIMATE")
+        dec.decimate_type = "COLLAPSE"
+        dec.ratio = ratio
+        dec.use_collapse_triangulate = False
+        bpy.ops.object.modifier_apply(modifier=dec.name)
     obj.select_set(False)
+    smooth_with_creases(obj, split_angle_deg)
 
 
 def classify_kenney_faces(obj, mats):
@@ -298,9 +315,10 @@ def join_group(group, name):
 
 def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), scale=1.0):
     created = []
+    # Add smooth thrusters (16-segment cones)
     for i, y_off in enumerate(y_offsets):
         bpy.ops.mesh.primitive_cone_add(
-            vertices=8,
+            vertices=16,
             radius1=0.115 * scale,
             radius2=0.075 * scale,
             depth=0.22 * scale,
@@ -310,11 +328,11 @@ def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), sc
         nozzle = bpy.context.active_object
         nozzle.name = f"thruster_nozzle_{i}"
         nozzle.data.materials.append(mats["dark"])
-        bpy.ops.object.shade_flat()
+        smooth_with_creases(nozzle, 40.0)
         created.append(nozzle)
 
         bpy.ops.mesh.primitive_cylinder_add(
-            vertices=8,
+            vertices=16,
             radius=0.082 * scale,
             depth=0.05 * scale,
             location=(car_min_x - 0.14 * scale, y_off, car_z_mid),
@@ -323,7 +341,7 @@ def add_rocket_thrusters(car_min_x, car_z_mid, mats, y_offsets=(-0.24, 0.24), sc
         core = bpy.context.active_object
         core.name = f"thruster_core_{i}"
         core.data.materials.append(mats["thruster"])
-        bpy.ops.object.shade_flat()
+        smooth_with_creases(core, 40.0)
         created.append(core)
     return created
 
@@ -413,7 +431,7 @@ def process_car(cfg):
             classify_kenney_wheel(w_obj, mats)
         else:
             remap_quaternius_materials(w_obj, cfg, mats, is_wheel=True)
-        simplify_mesh(w_obj, cfg["wheel_ratio"])
+        simplify_mesh(w_obj, cfg["wheel_ratio"], split_angle_deg=45.0)
 
     b_xs = [v.co.x for v in body.data.vertices]
     b_zs = [v.co.z for v in body.data.vertices]
@@ -453,53 +471,53 @@ def process_car(cfg):
 
 
 def build_monster_wheel(name, x_pos, radius, width, mats):
-    """Builds a chunky monster-truck axle pair with oversized knobby tread & glowing rims."""
+    """Builds a smooth, perfectly round 32-segment monster-truck axle pair with knobby lugs & deep rims."""
     parts = []
     for side in (-1, 1):
         y_off = side * 0.68
-        # Tire cylinder
+        # Smooth 32-sided circular tire cylinder
         bpy.ops.mesh.primitive_cylinder_add(
-            vertices=14, radius=radius, depth=width,
+            vertices=32, radius=radius, depth=width,
             location=(0, y_off, 0), rotation=(math.pi / 2.0, 0, 0)
         )
         tire = bpy.context.active_object
         tire.data.materials.append(mats["tire"])
-        bpy.ops.object.shade_flat()
+        smooth_with_creases(tire, 42.0)
         parts.append(tire)
 
-        # Chunky tire treads (7 lugs around circumference)
-        for k in range(7):
-            ang = (k / 7.0) * math.pi * 2.0
+        # Rounded tread lugs (14 around circumference so wheel silhouette stays super round!)
+        for k in range(14):
+            ang = (k / 14.0) * math.pi * 2.0
             bpy.ops.mesh.primitive_cube_add(
                 size=1.0,
-                location=(math.cos(ang) * radius * 0.96, y_off, math.sin(ang) * radius * 0.96),
+                location=(math.cos(ang) * radius * 0.98, y_off, math.sin(ang) * radius * 0.98),
                 rotation=(0, -ang, 0),
             )
             lug = bpy.context.active_object
-            lug.scale = (0.09, width * 0.85, 0.13)
+            lug.scale = (0.055, width * 0.86, 0.085)
             bpy.ops.object.transform_apply(scale=True)
             lug.data.materials.append(mats["tire"])
-            bpy.ops.object.shade_flat()
+            smooth_with_creases(lug, 42.0)
             parts.append(lug)
 
-        # Deep-dish metallic rim
+        # Deep-dish metallic 24-sided circular rim
         bpy.ops.mesh.primitive_cylinder_add(
-            vertices=10, radius=radius * 0.56, depth=width + 0.04,
+            vertices=24, radius=radius * 0.56, depth=width + 0.04,
             location=(0, y_off, 0), rotation=(math.pi / 2.0, 0, 0)
         )
         rim = bpy.context.active_object
         rim.data.materials.append(mats["rim"])
-        bpy.ops.object.shade_flat()
+        smooth_with_creases(rim, 42.0)
         parts.append(rim)
 
-    # Heavy solid steel axle bar
+    # Heavy steel axle bar
     bpy.ops.mesh.primitive_cylinder_add(
-        vertices=8, radius=0.08, depth=1.32,
+        vertices=14, radius=0.08, depth=1.32,
         location=(0, 0, 0), rotation=(math.pi / 2.0, 0, 0)
     )
     axle = bpy.context.active_object
     axle.data.materials.append(mats["dark"])
-    bpy.ops.object.shade_flat()
+    smooth_with_creases(axle, 42.0)
     parts.append(axle)
 
     w = join_group(parts, name)
@@ -545,7 +563,7 @@ def build_mega_hummer():
     mats = create_standard_materials()
     body = join_group(body_objs, "car_body")
     classify_kenney_faces(body, mats)
-    simplify_mesh(body, 0.62)
+    simplify_mesh(body, 0.86, split_angle_deg=38.0)
 
     # Normalize & stretch into beefy wide Hummer proportions, lifted high above monster wheels!
     pts = [Vector(c) for c in body.bound_box]
@@ -630,22 +648,22 @@ def build_hex_crawler():
     mats = create_standard_materials()
     body_parts = []
 
-    # Armored Hexagonal Main Carapace (elevated at Z=0.52..1.05)
-    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1.08, depth=0.46, location=(0.0, 0.0, 0.68))
+    # Smooth Sci-Fi Armored Carapace (elevated at Z=0.52..1.05)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=1.08, depth=0.46, location=(0.0, 0.0, 0.68))
     hull = bpy.context.active_object
     hull.scale = (1.12, 0.72, 1.0)
     bpy.ops.object.transform_apply(scale=True)
     hull.data.materials.append(mats["primary"])
-    bpy.ops.object.shade_flat()
+    smooth_with_creases(hull, 42.0)
     body_parts.append(hull)
 
-    # Upper Cockpit Dome
-    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.64, location=(0.14, 0.0, 0.92))
+    # Smooth Upper Cockpit Dome
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=0.64, location=(0.14, 0.0, 0.90))
     dome = bpy.context.active_object
     dome.scale = (1.25, 0.82, 0.56)
     bpy.ops.object.transform_apply(scale=True)
     dome.data.materials.append(mats["primary"])
-    bpy.ops.object.shade_flat()
+    smooth_with_creases(dome, 50.0)
     body_parts.append(dome)
 
     # Glowing Front Battle Visor
@@ -683,11 +701,11 @@ def build_hex_crawler():
     groups = {"a": [], "b": []}
 
     for lx, side, grp in leg_specs:
-        # Hip glowing joint
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.13, location=(lx, side * 0.62, 0.56))
+        # Smooth Hip glowing joint
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.13, location=(lx, side * 0.62, 0.56))
         hip = bpy.context.active_object
         hip.data.materials.append(mats["thruster"])
-        bpy.ops.object.shade_flat()
+        bpy.ops.object.shade_smooth()
         groups[grp].append(hip)
 
         # Upper femur angling outward & slightly up to knee
@@ -699,31 +717,31 @@ def build_hex_crawler():
             mid = (p0 + p1) * 0.5
             vec = p1 - p0
             length = vec.length
-            bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=r0, radius2=r1, depth=length, location=mid)
+            bpy.ops.mesh.primitive_cone_add(vertices=12, radius1=r0, radius2=r1, depth=length, location=mid)
             seg = bpy.context.active_object
             seg.rotation_mode = "QUATERNION"
             seg.rotation_quaternion = vec.normalized().to_track_quat("Z", "Y")
             bpy.ops.object.transform_apply(rotation=True)
             seg.data.materials.append(mat)
-            bpy.ops.object.shade_flat()
+            smooth_with_creases(seg, 45.0)
             return seg
 
         groups[grp].append(add_limb(hip_v, knee, 0.09, 0.075, mats["accent"]))
-        # Glowing knee joint
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.10, location=knee)
+        # Smooth Glowing knee joint
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.10, location=knee)
         kj = bpy.context.active_object
         kj.data.materials.append(mats["thruster"])
-        bpy.ops.object.shade_flat()
+        bpy.ops.object.shade_smooth()
         groups[grp].append(kj)
 
         # Lower tibia tapering down to foot claw touching Z=0!
         groups[grp].append(add_limb(knee, foot, 0.08, 0.045, mats["dark"]))
 
-        # Foot claw pad flush at Z=0
-        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.09, depth=0.08, location=(foot.x, foot.y, 0.04))
+        # Smooth Foot claw pad flush at Z=0
+        bpy.ops.mesh.primitive_cylinder_add(vertices=14, radius=0.09, depth=0.08, location=(foot.x, foot.y, 0.04))
         pad = bpy.context.active_object
         pad.data.materials.append(mats["rim"])
-        bpy.ops.object.shade_flat()
+        smooth_with_creases(pad, 45.0)
         groups[grp].append(pad)
 
     legs_a = join_group(groups["a"], "legs_a")
