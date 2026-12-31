@@ -59,7 +59,9 @@ export class SoundEngine {
 
   // Seamless padded Lyria 4 loops
   private manifest: TrackManifest = { padSeconds: 0.25, tracks: {} };
+  private musicRawBytes = new Map<MusicMood, ArrayBuffer>();
   private decodedMusic = new Map<MusicMood, AudioBuffer>();
+  private loadingMood: MusicMood | null = null;
   private activeMusic: { mood: MusicMood; src: AudioBufferSourceNode; gain: GainNode } | null = null;
   public lyriaReadyCount = 0;
 
@@ -130,6 +132,19 @@ export class SoundEngine {
       const ac = this.ctx;
       const t0 = ac.currentTime;
       if (ac.state !== 'running') ac.resume().catch(() => {});
+      // Prime iOS Safari AudioContext synchronously inside user gesture with a 1-sample silent buffer
+      try {
+        const silent = ac.createBuffer(1, 1, 22050);
+        const src = ac.createBufferSource();
+        src.buffer = silent;
+        src.connect(ac.destination);
+        src.start(0);
+      } catch {
+        // ignore
+      }
+      if (!this.activeMusic && !this.loadingMood && !this.synthTimer) {
+        this.startMood(this.currentMood);
+      }
       clearTimeout(this.watchdogTimer);
       this.watchdogTimer = setTimeout(() => {
         this.dead = ac === this.ctx && !document.hidden && ac.currentTime === t0;
@@ -182,6 +197,16 @@ export class SoundEngine {
    */
   async prefetchCoreAudio(): Promise<void> {
     await this.loadManifest();
+    // Pre-fetch lobby/menu track bytes in background so first tap starts lobby music instantaneously!
+    const menuUrl = this.manifest.tracks?.menu?.url;
+    if (menuUrl && !this.musicRawBytes.has('menu')) {
+      void fetch(menuUrl.replace(/^\/+/, ''))
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((buf) => {
+          if (buf) this.musicRawBytes.set('menu', buf);
+        })
+        .catch(() => {});
+    }
     await Promise.all(
       SFX_LIST.map(async (name) => {
         if (this.sfxRawBytes.has(name)) return;
@@ -305,18 +330,29 @@ export class SoundEngine {
 
   private async playLyriaLoop(mood: MusicMood, url: string, loopSeconds: number): Promise<void> {
     if (!this.ctx || !this.musicBus) return;
+    if (this.activeMusic?.mood === mood || this.loadingMood === mood) return;
+    this.loadingMood = mood;
     let buf = this.decodedMusic.get(mood);
     if (!buf) {
       try {
-        const res = await fetch(url.replace(/^\/+/, ''));
-        if (!res.ok) throw new Error('missing');
-        buf = await this.ctx.decodeAudioData(await res.arrayBuffer());
+        let raw = this.musicRawBytes.get(mood);
+        if (raw) {
+          raw = raw.slice(0);
+        } else {
+          const res = await fetch(url.replace(/^\/+/, ''));
+          if (!res.ok) throw new Error('missing');
+          raw = await res.arrayBuffer();
+          this.musicRawBytes.set(mood, raw.slice(0));
+        }
+        buf = await this.ctx.decodeAudioData(raw);
         this.decodedMusic.set(mood, buf);
       } catch {
+        if (this.loadingMood === mood) this.loadingMood = null;
         this.startSynth(mood);
         return;
       }
     }
+    if (this.loadingMood === mood) this.loadingMood = null;
     if (this.currentMood !== mood || !this.ctx || !this.musicBus) return;
 
     this.fadeOutActiveLyria();
