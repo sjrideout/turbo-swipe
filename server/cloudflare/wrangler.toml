@@ -2,10 +2,6 @@ name = "turbo-swipe"
 main = "src/worker.ts"
 compatibility_date = "2026-12-30"
 
-routes = [
-  { pattern = "turbo-swipe.rideout.xyz", custom_domain = true }
-]
-
 [assets]
 directory = "../../client/dist"
 binding = "ASSETS"
