@@ -1,4 +1,4 @@
-name: Build and publish
+name: Build and Deploy Turbo Swipe
 
 on:
   pull_request:
@@ -26,12 +26,17 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm --workspace=server/cloudflare run typecheck
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: turbo-swipe-dist
+          path: client/dist
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: client/dist
 
-  publish:
+  publish-pages:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
@@ -44,3 +49,26 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+
+  deploy-worker:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm --workspace=packages/shared run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: turbo-swipe-dist
+          path: client/dist
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 46afa50c9ac72739c7fef8822be82e33
+          workingDirectory: server/cloudflare
