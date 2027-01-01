@@ -139,6 +139,13 @@
         <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
         <div id="quick-chat-bar" class="quick-chat-bar" hidden></div>
 
+        <!-- A new player's warm-up, before their first match -->
+        <div id="warmup" class="warmup" role="status" hidden>
+          <small id="warmup-step"></small>
+          <strong id="warmup-text"></strong>
+          <button type="button" id="btn-warmup-skip" class="hud-chip-btn">Skip to match</button>
+        </div>
+
         <div id="center-banner" class="center-banner" hidden>
           <div id="banner-kicker" class="banner-kicker"></div>
           <div id="banner-main" class="banner-main"></div>
@@ -155,6 +162,7 @@
         <div id="postmatch-card" class="postmatch-card" hidden>
           <div id="pm-result" class="pm-result">VICTORY!</div>
           <div id="pm-score" class="pm-score">3 - 1</div>
+          <div id="pm-record" class="pm-record" hidden></div>
           <div id="pm-stats" class="pm-stats"></div>
           <div class="pm-actions">
             <button type="button" id="btn-rematch" class="btn btn-primary">REMATCH</button>
@@ -310,7 +318,8 @@
               <div id="public-room-list" class="room-list"></div>
             </div>
 
-            <div id="server-bar" class="server-bar">
+            <details id="server-bar" class="server-bar">
+              <summary>Server <span id="server-status" class="server-status">Connecting...</span></summary>
               <label for="server-url-input">Server Address</label>
               <div class="server-input-row">
                 <input
@@ -320,8 +329,7 @@
                 />
                 <button type="button" id="btn-refresh-rooms" class="btn btn-ghost">Connect</button>
               </div>
-              <div id="server-status" class="server-status">Connecting...</div>
-            </div>
+            </details>
 
             <div id="lobby-room-view" hidden>
               <div class="room-banner">
@@ -365,6 +373,7 @@
               </div>
 
               <div class="room-start-bar">
+                <span id="lobby-wait" class="lobby-wait" role="status"></span>
                 <button type="button" id="btn-lobby-ready" class="btn btn-cyan">READY UP</button>
                 <button type="button" id="btn-lobby-start" class="btn btn-primary">START MATCH</button>
               </div>

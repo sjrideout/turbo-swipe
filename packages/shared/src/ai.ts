@@ -15,7 +15,7 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
   const skill =
     diff === 'chill'
       ? {
-          throttle: 0.56,
+          throttle: 0.42,
           lookAhead: 0.04,
           canAerial: false,
           canGroundJump: false,
@@ -23,8 +23,9 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
           canBoost: false,
           kickoffBoost: false,
           flipChance: 0.0,
-          reactionErr: 3.6,
+          reactionErr: 4.5,
           pauseMask: 90,
+          pauseTicks: 36,
         }
       : diff === 'rookie'
       ? {
@@ -38,6 +39,7 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
           flipChance: 0.0,
           reactionErr: 2.0,
           pauseMask: 180,
+          pauseTicks: 22,
         }
       : diff === 'pro'
       ? {
@@ -51,6 +53,7 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
           flipChance: 0.45,
           reactionErr: 0.65,
           pauseMask: 0,
+          pauseTicks: 0,
         }
       : {
           throttle: 1.0,
@@ -63,10 +66,11 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
           flipChance: 0.88,
           reactionErr: 0.12,
           pauseMask: 0,
+          pauseTicks: 0,
         };
 
   // On Chill / Rookie, add brief human-like hesitation pauses so the bot isn't relentless
-  if (skill.pauseMask > 0 && state.tick % skill.pauseMask > skill.pauseMask - 22) {
+  if (skill.pauseMask > 0 && state.tick % skill.pauseMask > skill.pauseMask - skill.pauseTicks) {
     return { moveX: 0, moveY: 0, jump: false, jumpPressed: false, boost: false, airRoll: false };
   }
 

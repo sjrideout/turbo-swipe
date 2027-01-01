@@ -56,6 +56,8 @@ try {
   await host.click('#btn-create-room');
   await host.locator('#lobby-room-view').waitFor();
   const code = await host.locator('#active-room-code').innerText();
+  check((await host.locator('#lobby-wait').innerText()).includes('Nobody else'), 'someone alone in a lobby is told what they can do');
+  check(await host.locator('#btn-lobby-start').evaluate(b => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; }), 'Start is on screen without scrolling');
   await host.click('#btn-share-lobby');
   await host.locator('#btn-toggle-public', { hasText: 'Friends only' }).waitFor();
   const [sent] = await host.evaluate(() => window.shared);

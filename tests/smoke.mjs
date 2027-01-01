@@ -44,6 +44,18 @@ try {
   await page.waitForTimeout(1000);
   check(true, 'the game opens');
 
+  // A new player's first match opens with the warm-up, and skipping it starts the match.
+  await page.click('#btn-play-1v1');
+  await page.locator('#warmup').waitFor();
+  check((await page.locator('#warmup-step').innerText()) === '1 of 4', 'a new player gets the warm-up');
+  await page.click('#btn-warmup-skip');
+  await page.locator('#match-sub', { hasText: '1V1' }).waitFor();
+  check(!(await page.locator('#warmup').isVisible()), 'the warm-up can be skipped');
+  await page.click('#btn-hud-menu');
+  await page.click('#btn-play-1v1');
+  check(!(await page.locator('#warmup').isVisible()), 'the warm-up only comes once');
+  await page.click('#btn-hud-menu');
+
   // Every picture and icon that phones and link previews ask for.
   const linked = await page.evaluate(() => [
     ...[...document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"],link[rel="manifest"]')].map(l => l.href),

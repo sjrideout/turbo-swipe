@@ -27,6 +27,7 @@ import {
 } from '@turbo-swipe/shared';
 import { Renderer3D } from './game/Renderer3D';
 import { TouchControls } from './game/TouchControls';
+import { WarmUp } from './game/WarmUp';
 import { NetClient } from './game/NetClient';
 import { SoundEngine } from './audio/SoundEngine';
 import { SocialStore, lobbyFromAddress, lobbyLink, setAddressLobby, tabId } from './social';
@@ -44,6 +45,18 @@ const DIFF_LABELS: Record<BotDifficulty, string> = {
   allstar: 'All-Star Bot',
 };
 
+/** Wins against one bot level, kept on this device. */
+interface BotRecord {
+  wins: number;
+  losses: number;
+  streak: number;
+  best: number;
+}
+
+/** Someone who has played or changed anything before already knows the controls. */
+const isNewPlayer = () =>
+  !['ts_warmed_up', 'ts_records', 'ts_name', 'ts_cosmetics', 'ts_diff_v2', 'ts_server_url'].some((k) => localStorage.getItem(k) !== null);
+
 class TurboSwipeApp {
   private renderer: Renderer3D;
   private controls: TouchControls;
@@ -59,6 +72,9 @@ class TurboSwipeApp {
   // Runtime state
   private appMode: 'home' | 'local' | 'online' = 'home';
   private matchState: MatchState | null = null;
+  private warmUp: WarmUp | null = null;
+  private actionButtons = [...document.querySelectorAll<HTMLElement>('.touch-btn')];
+  private actionSpots: { el: HTMLElement; x: number; y: number; r: number; faded: boolean }[] = [];
   private localPlayerId: string | null = 'local-p1';
   private accumulator = 0;
   private lastFrameMs = performance.now();
@@ -190,7 +206,10 @@ class TurboSwipeApp {
     this.updateHomeCarCaption();
     this.renderQuickChats();
     this.updateOrientationHint();
-    window.addEventListener('resize', () => this.updateOrientationHint());
+    window.addEventListener('resize', () => {
+      this.updateOrientationHint();
+      this.measureActionButtons();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden || !this.lobby) return;
       if (this.net.isActive) {
@@ -281,7 +300,91 @@ class TurboSwipeApp {
       btn.classList.toggle('active', btn.dataset.diff === this.botDifficulty);
     }
     const sub = document.getElementById('play-1v1-sub');
-    if (sub) sub.textContent = `2:00 • ${DIFF_LABELS[this.botDifficulty]}`;
+    const { wins, streak } = this.botRecord();
+    const record = streak > 1 ? ` • ${streak} in a row` : wins ? ` • ${wins} ${wins === 1 ? 'win' : 'wins'}` : '';
+    if (sub) sub.textContent = `2:00 • ${DIFF_LABELS[this.botDifficulty]}${record}`;
+  }
+
+  private allRecords(): Partial<Record<BotDifficulty, BotRecord>> {
+    try {
+      return JSON.parse(localStorage.getItem('ts_records') || '{}') ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  private botRecord(): BotRecord {
+    return { wins: 0, losses: 0, streak: 0, best: 0, ...this.allRecords()[this.botDifficulty] };
+  }
+
+  /** Adds a finished bot match to the record and returns the line for the result card. */
+  private recordBotMatch(won: boolean): string {
+    const r = this.botRecord();
+    const isBest = won && r.streak + 1 > r.best && r.best > 0;
+    if (won) {
+      r.wins++;
+      r.streak++;
+      r.best = Math.max(r.best, r.streak);
+    } else {
+      r.losses++;
+      r.streak = 0;
+    }
+    try {
+      localStorage.setItem('ts_records', JSON.stringify({ ...this.allRecords(), [this.botDifficulty]: r }));
+    } catch {
+      // The card still shows this match
+    }
+    this.syncDifficultyUi();
+    const total = `${r.wins} ${r.wins === 1 ? 'win' : 'wins'}, ${r.losses} ${r.losses === 1 ? 'loss' : 'losses'}`;
+    const streak = r.streak > 1 ? ` • ${r.streak} in a row${isBest ? ', your best yet' : ''}` : '';
+    return `${DIFF_LABELS[this.botDifficulty]}: ${total}${streak}`;
+  }
+
+  /** The first match opens with a short warm-up; everyone else goes straight in. */
+  private playBots(mode: '1v1' | '2v2'): void {
+    if (!isNewPlayer()) return this.startLocalMatch(mode);
+    this.startLocalMatch('freeplay');
+    this.centerBanner.hidden = true;
+    const box = document.getElementById('warmup')!;
+    const end = () => {
+      localStorage.setItem('ts_warmed_up', '1');
+      this.startLocalMatch(mode);
+    };
+    this.warmUp = new WarmUp((text, step) => {
+      document.getElementById('warmup-text')!.textContent = text;
+      document.getElementById('warmup-step')!.textContent = step;
+    }, end);
+    document.getElementById('btn-warmup-skip')!.onclick = end;
+    box.hidden = false;
+    this.hudOverlay.classList.add('warming-up');
+  }
+
+  private endWarmUp(): void {
+    this.warmUp = null;
+    document.getElementById('warmup')!.hidden = true;
+    this.hudOverlay.classList.remove('warming-up');
+  }
+
+  private measureActionButtons(): void {
+    this.actionSpots = this.actionButtons.map((el) => {
+      const r = el.getBoundingClientRect();
+      el.classList.remove('faded');
+      return { el, x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2, faded: false };
+    });
+  }
+
+  /** The buttons turn see-through while the player's car or the ball is behind them. */
+  private fadeActionButtons(): void {
+    if (!this.matchState) return;
+    const car = this.matchState.cars.find((c) => c.id === this.localPlayerId);
+    const points = [this.matchState.ball, car].flatMap((o) => (o ? [this.renderer.toScreen(o.x, o.y)] : []));
+    for (const s of this.actionSpots) {
+      const reach = s.r + (s.faded ? 34 : 24); // a little wider on the way out, so it doesn't flicker
+      const faded = s.r > 0 && points.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < reach);
+      if (faded === s.faded) continue;
+      s.faded = faded;
+      s.el.classList.toggle('faded', faded);
+    }
   }
 
   private updateHomeCarCaption(): void {
@@ -345,12 +448,12 @@ class TurboSwipeApp {
 
     document.getElementById('btn-play-1v1')!.addEventListener('click', () => {
       this.sound.unlock();
-      this.startLocalMatch('1v1');
+      this.playBots('1v1');
     });
 
     document.getElementById('btn-play-2v2')!.addEventListener('click', () => {
       this.sound.unlock();
-      this.startLocalMatch('2v2');
+      this.playBots('2v2');
     });
 
     document.getElementById('btn-play-freeplay')!.addEventListener('click', () => {
@@ -416,12 +519,14 @@ class TurboSwipeApp {
     const fastAerialToggle = document.getElementById('toggle-fast-aerial') as HTMLInputElement;
     fastAerialToggle.addEventListener('change', () => {
       document.getElementById('btn-air-jump-boost')!.hidden = !fastAerialToggle.checked;
+      this.measureActionButtons();
     });
 
     const airRollToggle = document.getElementById('toggle-air-roll') as HTMLInputElement | null;
     airRollToggle?.addEventListener('change', () => {
       const btn = document.getElementById('btn-air-roll');
       if (btn) btn.hidden = !airRollToggle.checked;
+      this.measureActionButtons();
     });
 
     // Lobby controls
@@ -958,6 +1063,8 @@ class TurboSwipeApp {
     }
     this.onlineReady = !!this.me?.ready;
     document.getElementById('btn-lobby-ready')!.textContent = this.onlineReady ? '✓ READY' : 'READY UP';
+    document.getElementById('lobby-wait')!.textContent =
+      isHost && this.otherPlayers().length === 0 ? 'Nobody else is here yet. Invite a friend, or press START to play a bot now.' : '';
   }
 
   private enterOnlineMatch(state: MatchState): void {
@@ -968,12 +1075,14 @@ class TurboSwipeApp {
     this.hudOverlay.hidden = false;
     this.postmatchCard.hidden = true;
     document.getElementById('btn-hud-reset')!.hidden = true;
+    this.measureActionButtons();
     this.renderer.setMode('match');
     this.sound.setMood('arena');
   }
 
   private startLocalMatch(mode: '1v1' | '2v2' | 'freeplay'): void {
     this.leaveLobby();
+    this.endWarmUp();
     this.appMode = 'local';
     this.localPlayerId = 'local-p1';
     const state = createInitialMatchState(mode);
@@ -1038,6 +1147,7 @@ class TurboSwipeApp {
     this.postmatchCard.hidden = true;
     this.pingEl.hidden = true;
     document.getElementById('btn-hud-reset')!.hidden = mode !== 'freeplay';
+    this.measureActionButtons();
     this.renderer.setMode('match');
     this.sound.setMood('arena');
 
@@ -1050,6 +1160,7 @@ class TurboSwipeApp {
 
   private returnToHome(): void {
     this.leaveLobby();
+    this.endWarmUp();
     this.appMode = 'home';
     this.matchState = null;
     this.homeOverlay.hidden = false;
@@ -1120,6 +1231,10 @@ class TurboSwipeApp {
     resEl.style.color = won || !myCar ? '#00f0ff' : '#ff6a00';
     document.getElementById('pm-score')!.textContent = `${this.matchState.scoreBlue} — ${this.matchState.scoreOrange}`;
 
+    const recordEl = document.getElementById('pm-record')!;
+    recordEl.hidden = this.appMode !== 'local';
+    if (this.appMode === 'local') recordEl.textContent = this.recordBotMatch(won);
+
     const statsEl = document.getElementById('pm-stats')!;
     statsEl.innerHTML = '';
     const sorted = [...this.matchState.cars].sort((a, b) => b.score - a.score);
@@ -1164,7 +1279,7 @@ class TurboSwipeApp {
     }
 
     let timerStr = '∞';
-    let subStr = 'FREEPLAY';
+    let subStr = this.warmUp ? 'WARM-UP' : 'FREEPLAY';
     let isOt = false;
     if (this.matchState.mode !== 'freeplay') {
       const t = Math.max(0, Math.ceil(this.matchState.timeRemaining));
@@ -1232,6 +1347,8 @@ class TurboSwipeApp {
         }
         const evts = stepMatch(this.matchState, inputs, PHYSICS.FIXED_DT);
         if (evts.length > 0) this.handleGameEvents(evts);
+        const car = this.matchState.cars[0];
+        this.warmUp?.update(PHYSICS.FIXED_DT, car, inputs[car.id], evts);
       }
 
       this.updateHud();
@@ -1254,6 +1371,7 @@ class TurboSwipeApp {
     }
 
     this.renderer.render(dt, this.matchState, this.localPlayerId);
+    this.fadeActionButtons();
     requestAnimationFrame(this.loop);
   };
 }
