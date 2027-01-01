@@ -10,7 +10,10 @@ const SHOTS = process.env.SHOTS;
 const data = mkdtempSync(join(tmpdir(), 'turbo-swipe-'));
 const { url, stop } = await startWorker(data);
 const problems = [];
-const check = (ok, what) => void (ok ? console.log('ok   ' + what) : problems.push(what));
+const fail = what => { problems.push(what); console.error('FAIL ' + what); };
+const check = (ok, what) => void (ok ? console.log('ok   ' + what) : fail(what));
+// Never holds up publishing: a stuck browser counts as a failure
+setTimeout(async () => { fail('took longer than 3 minutes'); await stop(); process.exit(1); }, 180_000);
 const browser = await chromium.launch({
   // GitHub's machines have no graphics chip and draw in software; GPU=1 uses the real one, which is much faster
   args: process.env.GPU ? ['--use-angle=metal', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
@@ -21,8 +24,8 @@ async function player(name, options, share) {
   await context.addInitScript(([name, share]) => {
     if (name && !localStorage.getItem('ts_name')) localStorage.setItem('ts_name', name);
     window.shared = [];
-    // Drawing 3D without a graphics chip is slow, and this test is about the lobby, so the arena draws twice a second
-    window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 500);
+    // Drawing 3D without a graphics chip is slow, and this test is about the lobby, so the arena stops drawing once the game has loaded
+    window.requestAnimationFrame = f => setTimeout(() => document.getElementById('boot-loader') && f(performance.now()), 500);
     Object.defineProperty(navigator, 'share', { configurable: true, value: share ? async d => void window.shared.push(d) : undefined });
     // Remembers every connection so the test can cut one
     window.sockets = [];
@@ -30,8 +33,8 @@ async function player(name, options, share) {
     window.WebSocket = class extends Real { constructor(...a) { super(...a); window.sockets.push(this); } };
   }, [name, share]);
   const page = await context.newPage();
-  page.setDefaultTimeout(30_000);
-  page.on('pageerror', e => problems.push(`${name}: ${e.message}`));
+  page.setDefaultTimeout(60_000);
+  page.on('pageerror', e => fail(`${name}: ${e.message}`));
   return page;
 }
 const open = async (page, path = '/') => {
@@ -113,11 +116,10 @@ try {
   await host.click('#saved-lobby-list .btn-mini');
   check(!(await host.locator('#saved-lobby-list-section').isVisible()), 'a second tap removes it');
 } catch (e) {
-  problems.push(e.stack);
+  fail(e.stack);
   await Promise.all(browser.contexts().flatMap(c => c.pages()).map((p, i) => shot(p, `failed-${i}`)));
 }
 await browser.close();
 await stop();
 rmSync(data, { recursive: true, force: true });
-for (const p of problems) console.error('FAIL ' + p);
 process.exit(problems.length ? 1 : 0);

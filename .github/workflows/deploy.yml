@@ -29,7 +29,8 @@ jobs:
       - run: npm install --no-save playwright@1.63.0
       - run: npx playwright install --with-deps chromium
       # Side by side, because they don't depend on each other
-      - run: |
+      - timeout-minutes: 5
+        run: |
           node tests/smoke.mjs & smoke=$!
           node tests/lobby-server.mjs & server=$!
           wait $server; wait $smoke
