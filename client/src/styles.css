@@ -1442,7 +1442,7 @@ dialog.modal-dialog::backdrop {
 }
 
 .player-name {
-  flex: 1;
+  flex: 1 1 80px;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -1455,6 +1455,7 @@ dialog.modal-dialog::backdrop {
 
 .player-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   justify-content: space-between;
