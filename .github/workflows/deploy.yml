@@ -28,7 +28,12 @@ jobs:
       - run: npm --workspace=server/cloudflare run typecheck
       - run: npm install --no-save playwright@1.63.0
       - run: npx playwright install --with-deps chromium
-      - run: node tests/smoke.mjs
+      # Side by side, because they don't depend on each other
+      - run: |
+          node tests/smoke.mjs & smoke=$!
+          node tests/lobby-server.mjs & server=$!
+          wait $server; wait $smoke
+          node tests/lobby.mjs
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

@@ -16,6 +16,8 @@ import {
   QUICK_CHATS,
   RoomSummary,
   WRAP_CATALOG,
+  cleanLobbyCode,
+  cleanName,
   computeBotInput,
   createCar,
   createDefaultCosmetics,
@@ -27,7 +29,13 @@ import { Renderer3D } from './game/Renderer3D';
 import { TouchControls } from './game/TouchControls';
 import { NetClient } from './game/NetClient';
 import { SoundEngine } from './audio/SoundEngine';
+import { SocialStore, lobbyFromAddress, lobbyLink, setAddressLobby, tabId } from './social';
 import { initOfflinePwa } from './offline';
+
+/** Waits between tries to get back into a lobby, in milliseconds. */
+const RETRY_WAITS = [300, 1000, 2000, 4000, 8000];
+
+const OFFLINE_NOTICE = "Can't reach the online server. Check your connection, or play a bot or Freeplay for now.";
 
 const DIFF_LABELS: Record<BotDifficulty, string> = {
   chill: 'Chill Bot',
@@ -41,6 +49,7 @@ class TurboSwipeApp {
   private controls: TouchControls;
   private sound: SoundEngine;
   private net: NetClient;
+  private social: SocialStore;
 
   // Player profile & garage cosmetics (persisted in localStorage)
   private playerName = localStorage.getItem('ts_name') || 'ACE PILOT';
@@ -59,6 +68,12 @@ class TurboSwipeApp {
   private onlineRoomMode: '1v1' | '2v2' = '1v1';
   private onlineFillBots = true;
   private onlineReady = false;
+  private onlinePublic = false;
+  private onlineRoomName = '';
+  // The lobby the player means to be in. It outlives a dropped connection, so the game can go back to it.
+  private lobby: { code: string; mode: '1v1' | '2v2' } | null = null;
+  private lobbyRetries = 0;
+  private lobbyRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private portraitDismissed = false;
   // Dirty-checked HUD caches (eliminates 120Hz DOM layout thrash on iPhone Safari!)
   private lastHudBlue = -1;
@@ -115,22 +130,32 @@ class TurboSwipeApp {
     });
 
     const savedServer = localStorage.getItem('ts_server_url') ?? (import.meta.env.VITE_SERVER_URL || '');
+    this.social = new SocialStore(savedServer.trim().replace(/\/+$/, ''));
     this.net = new NetClient(savedServer, {
       onWelcome: (msg) => {
         this.localPlayerId = msg.playerId;
         this.onlineRoomMode = msg.mode;
         this.onlineFillBots = msg.fillBots;
         this.onlineLobbyPlayers = msg.players;
-        this.onlineReady = false;
+        this.onlinePublic = msg.isPublic;
+        this.onlineRoomName = msg.roomName;
+        this.lobby = { code: msg.roomCode, mode: msg.mode };
+        this.lobbyRetries = 0;
+        setAddressLobby(msg.roomCode);
+        this.setLobbyNotice('');
         this.showActiveLobbyView(msg.roomCode);
         if (msg.state.phase !== 'lobby') {
           this.enterOnlineMatch(msg.state);
+          if (msg.state.phase === 'finished') this.showPostMatch();
         }
       },
       onLobbyUpdate: (msg) => {
         this.onlineLobbyPlayers = msg.players;
         this.onlineRoomMode = msg.mode;
         this.onlineFillBots = msg.fillBots;
+        this.onlinePublic = msg.isPublic;
+        if (this.lobby) this.lobby.mode = msg.mode;
+        this.rememberLobbyPeople();
         this.renderActiveLobbyPlayers();
       },
       onSnapshot: (state, events) => {
@@ -145,12 +170,16 @@ class TurboSwipeApp {
         this.pingEl.hidden = false;
         this.pingEl.textContent = `${ms} ms`;
       },
-      onDisconnect: () => {
+      onDisconnect: (reason) => {
         if (this.appMode === 'online') {
           this.returnToHome();
           this.showBanner('DISCONNECTED', 'LOST CONNECTION', 'Returning to main menu', 2200);
+        } else if (reason === 'lost' && this.lobby) {
+          this.retryLobby();
+        } else {
+          const text = reason === 'full' ? 'That lobby is full right now.' : 'You opened this lobby in another tab.';
+          this.leaveLobby(text, true);
         }
-        this.showLobbyBrowserView();
       },
     });
 
@@ -162,7 +191,17 @@ class TurboSwipeApp {
     this.renderQuickChats();
     this.updateOrientationHint();
     window.addEventListener('resize', () => this.updateOrientationHint());
-    initOfflinePwa(() => this.appMode === 'home');
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !this.lobby) return;
+      if (this.net.isActive) {
+        this.net.checkAlive();
+      } else {
+        this.lobbyRetries = 0;
+        this.retryLobby();
+      }
+    });
+    // An update reloads the page, so it waits while the player is in a lobby
+    initOfflinePwa(() => this.appMode === 'home' && !this.lobby);
 
     void this.bootAndStart();
   }
@@ -198,6 +237,14 @@ class TurboSwipeApp {
     this.lastFrameMs = performance.now();
     requestAnimationFrame(this.loop);
     this.renderer.startIdleGaragePrefetch(this.cosmetics.modelId);
+
+    const invited = lobbyFromAddress();
+    if (invited) {
+      this.openLobbyDialog();
+      this.joinLobby(invited);
+    } else if (location.search.includes('lobby=')) {
+      setAddressLobby(null);
+    }
   }
 
   private loadCosmetics(): CarCosmetics {
@@ -272,8 +319,16 @@ class TurboSwipeApp {
     const nameInput = document.getElementById('pilot-name-input') as HTMLInputElement;
     nameInput.value = this.playerName;
     nameInput.addEventListener('input', () => {
-      this.playerName = nameInput.value.trim().slice(0, 16) || 'ACE PILOT';
+      this.playerName = cleanName(nameInput.value, 'ACE PILOT');
       localStorage.setItem('ts_name', this.playerName);
+    });
+
+    const lobbyNameInput = document.getElementById('lobby-name-input') as HTMLInputElement;
+    lobbyNameInput.addEventListener('change', () => {
+      this.playerName = cleanName(lobbyNameInput.value, 'ACE PILOT');
+      localStorage.setItem('ts_name', this.playerName);
+      nameInput.value = lobbyNameInput.value = this.playerName;
+      this.net.rename(this.playerName, this.cosmetics, this.social.key);
     });
 
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-home-diff]')) {
@@ -315,8 +370,7 @@ class TurboSwipeApp {
 
     document.getElementById('btn-play-online')!.addEventListener('click', () => {
       this.sound.unlock();
-      this.lobbyDialog.showModal();
-      void this.refreshServerStatus();
+      this.openLobbyDialog();
     });
 
     document.getElementById('btn-hud-menu')!.addEventListener('click', () => this.returnToHome());
@@ -377,6 +431,8 @@ class TurboSwipeApp {
     const connectServer = () => {
       this.net.setServerUrl(serverInput.value);
       localStorage.setItem('ts_server_url', this.net.getServerUrl());
+      this.social = new SocialStore(this.net.getServerUrl());
+      this.renderSocialLists();
       void this.refreshServerStatus();
     };
     document.getElementById('btn-refresh-rooms')!.addEventListener('click', connectServer);
@@ -386,29 +442,33 @@ class TurboSwipeApp {
     document.getElementById('btn-quickmatch-2v2')!.addEventListener('click', () => void this.joinQuickMatch('2v2'));
 
     document.getElementById('btn-create-room')!.addEventListener('click', async () => {
-      try {
-        const room = await this.net.createRoom({
-          name: `${this.playerName}'s Arena`,
-          mode: '1v1',
-          isPublic: true,
-          fillBots: true,
-        });
-        this.net.connectRoom(room.code, this.playerName, this.cosmetics, room.mode);
-      } catch {
-        this.setServerStatus('Server unreachable — enter a hosted server URL or play offline modes.', true);
-      }
+      const room = await this.createLobby(true);
+      if (room) this.joinLobby(room.code, room.mode);
     });
 
     document.getElementById('btn-join-code')!.addEventListener('click', () => {
       const codeInput = document.getElementById('room-code-input') as HTMLInputElement;
-      const code = codeInput.value.trim().toUpperCase();
-      if (code.length >= 2) this.net.connectRoom(code, this.playerName, this.cosmetics, '1v1');
+      const code = cleanLobbyCode(codeInput.value);
+      if (code) this.joinLobby(code);
+      else this.setLobbyNotice('Type the code from your friend, like AB23CD.', true);
     });
 
     document.getElementById('btn-leave-room')!.addEventListener('click', () => {
-      this.net.disconnect();
-      this.showLobbyBrowserView();
+      this.leaveLobby();
       void this.refreshServerStatus();
+    });
+
+    document.getElementById('btn-share-lobby')!.addEventListener('click', () => void this.shareLobby());
+    document.getElementById('btn-copy-link')!.addEventListener('click', () => void this.copyLobbyLink());
+    document.getElementById('btn-save-lobby')!.addEventListener('click', () => {
+      if (!this.lobby) return;
+      if (this.social.isSaved(this.lobby.code)) this.social.removeLobby(this.lobby.code);
+      else this.saveCurrentLobby();
+      this.renderLobbySaveButton();
+    });
+
+    document.getElementById('btn-toggle-public')!.addEventListener('click', () => {
+      this.net.setConfig({ isPublic: !this.onlinePublic });
     });
 
     document.getElementById('btn-join-blue')!.addEventListener('click', () => this.net.setTeam('blue'));
@@ -425,7 +485,6 @@ class TurboSwipeApp {
     document.getElementById('btn-lobby-ready')!.addEventListener('click', () => {
       this.onlineReady = !this.onlineReady;
       this.net.setReady(this.onlineReady);
-      document.getElementById('btn-lobby-ready')!.textContent = this.onlineReady ? '✓ READY' : 'READY UP';
     });
 
     document.getElementById('btn-lobby-start')!.addEventListener('click', () => this.net.startMatch());
@@ -552,10 +611,12 @@ class TurboSwipeApp {
   private async refreshServerStatus(): Promise<void> {
     const health = await this.net.checkHealth();
     if (!health.ok) {
-      this.setServerStatus('Offline — enter a live server URL above or play Solo / 2v2 / Freeplay.', true);
+      this.setServerStatus('Offline', true);
+      if (!this.lobby) this.setLobbyNotice(OFFLINE_NOTICE, true);
       document.getElementById('public-room-list')!.innerHTML = '<div class="room-item-meta">No server connected.</div>';
       return;
     }
+    if (document.getElementById('lobby-notice')!.textContent === OFFLINE_NOTICE) this.setLobbyNotice('');
     this.setServerStatus(`Online • ${health.rooms ?? 0} active rooms`);
     try {
       const rooms = await this.net.listRooms();
@@ -592,7 +653,7 @@ class TurboSwipeApp {
       joinBtn.className = 'btn btn-primary';
       joinBtn.textContent = 'Join';
       joinBtn.addEventListener('click', () => {
-        this.net.connectRoom(r.code, this.playerName, this.cosmetics, r.mode);
+        this.joinLobby(r.code, r.mode);
       });
       row.appendChild(joinBtn);
       container.appendChild(row);
@@ -602,13 +663,234 @@ class TurboSwipeApp {
   private async joinQuickMatch(mode: '1v1' | '2v2'): Promise<void> {
     try {
       const room = await this.net.quickMatch(mode);
-      this.net.connectRoom(room.code, this.playerName, this.cosmetics, room.mode);
+      this.joinLobby(room.code, room.mode);
     } catch {
-      this.setServerStatus('Server unreachable — enter a hosted server URL.', true);
+      this.setLobbyNotice(OFFLINE_NOTICE, true);
     }
   }
 
+  private openLobbyDialog(): void {
+    if (!this.lobbyDialog.open) this.lobbyDialog.showModal();
+    this.renderSocialLists();
+    void this.refreshServerStatus();
+  }
+
+  private joinLobby(code: string, mode: '1v1' | '2v2' = '1v1'): void {
+    this.lobby = { code, mode };
+    this.lobbyRetries = 0;
+    this.setLobbyNotice(`Joining lobby ${code}…`);
+    this.connectLobby();
+  }
+
+  private connectLobby(): void {
+    if (this.lobbyRetryTimer) clearTimeout(this.lobbyRetryTimer);
+    this.lobbyRetryTimer = null;
+    if (!this.lobby) return;
+    this.net.connectRoom(this.lobby.code, this.lobby.mode, {
+      name: this.playerName,
+      cosmetics: this.cosmetics,
+      key: this.social.key,
+      tab: tabId(),
+    });
+  }
+
+  /** Sharing opens another app, and phones often cut the connection meanwhile, so the game quietly goes back in. */
+  private retryLobby(): void {
+    if (!this.lobby || document.hidden) return; // visibilitychange tries again
+    const wait = RETRY_WAITS[this.lobbyRetries++];
+    if (wait === undefined) {
+      this.leaveLobby(`Could not reach lobby ${this.lobby.code}. Check your connection and try again.`, true);
+      return;
+    }
+    this.setLobbyNotice(`Connecting to lobby ${this.lobby.code}…`);
+    if (this.lobbyRetryTimer) clearTimeout(this.lobbyRetryTimer);
+    this.lobbyRetryTimer = setTimeout(() => this.connectLobby(), wait);
+  }
+
+  private leaveLobby(notice = '', isErr = false): void {
+    if (this.lobbyRetryTimer) clearTimeout(this.lobbyRetryTimer);
+    this.lobbyRetryTimer = null;
+    this.lobby = null;
+    this.onlineLobbyPlayers = [];
+    this.net.disconnect();
+    setAddressLobby(null);
+    this.setLobbyNotice(notice, isErr);
+    this.showLobbyBrowserView();
+  }
+
+  private async createLobby(isPublic: boolean): Promise<RoomSummary | null> {
+    try {
+      return await this.net.createRoom({ name: `${this.playerName}'s Arena`, mode: '1v1', isPublic, fillBots: true });
+    } catch {
+      this.setLobbyNotice(OFFLINE_NOTICE, true);
+      return null;
+    }
+  }
+
+  private async playWithFriend(id: string): Promise<void> {
+    const friend = this.social.player(id);
+    if (!friend) return;
+    let code = friend.lobby;
+    if (!code) {
+      const room = await this.createLobby(false);
+      if (!room) return;
+      code = room.code;
+      this.social.setFriendLobby(id, code);
+    }
+    this.joinLobby(code);
+  }
+
+  private setLobbyNotice(text: string, isErr = false): void {
+    const el = document.getElementById('lobby-notice')!;
+    el.textContent = text;
+    el.hidden = !text;
+    el.classList.toggle('err', isErr);
+  }
+
+  private get me(): LobbyPlayerInfo | undefined {
+    return this.onlineLobbyPlayers.find((p) => p.id === this.localPlayerId);
+  }
+
+  private otherPlayers(): LobbyPlayerInfo[] {
+    const me = this.me;
+    return this.onlineLobbyPlayers.filter((p) => p.id !== this.localPlayerId && (!p.pid || p.pid !== me?.pid));
+  }
+
+  private saveCurrentLobby(): void {
+    if (!this.lobby) return;
+    const people = this.otherPlayers().map((p) => p.name);
+    this.social.saveLobby({ ...this.lobby, name: this.onlineRoomName, people });
+  }
+
+  private rememberLobbyPeople(): void {
+    if (!this.lobby) return;
+    for (const p of this.otherPlayers()) {
+      // Players get their permanent id a moment after they connect
+      if (p.pid) this.social.sawPlayer(p.pid, p.name, this.onlinePublic ? undefined : this.lobby.code);
+    }
+    if (this.social.isSaved(this.lobby.code)) this.saveCurrentLobby();
+  }
+
+  /** An invited friend needs the seat, so the lobby leaves the public list when its host shares it. */
+  private prepareInvite(): string | null {
+    if (!this.lobby) return null;
+    if (this.me?.isHost && this.onlinePublic) this.net.setConfig({ isPublic: false });
+    this.saveCurrentLobby();
+    this.renderLobbySaveButton();
+    return lobbyLink(this.lobby.code);
+  }
+
+  private async shareLobby(): Promise<void> {
+    const url = this.prepareInvite();
+    if (!url || !this.lobby) return;
+    if (!navigator.share) return this.copyLobbyLink();
+    try {
+      await navigator.share({ title: 'Turbo Swipe', text: `Play Turbo Swipe with me! Lobby ${this.lobby.code}`, url });
+    } catch (e) {
+      // AbortError means the player closed the share sheet on purpose
+      if ((e as Error).name !== 'AbortError') await this.copyLobbyLink();
+    }
+  }
+
+  private async copyLobbyLink(): Promise<void> {
+    const url = this.prepareInvite();
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      this.setLobbyNotice('Link copied. Paste it into a message to your friends.');
+    } catch {
+      window.prompt('Copy this link and send it to your friends:', url);
+    }
+  }
+
+  private renderLobbySaveButton(): void {
+    const saved = !!this.lobby && this.social.isSaved(this.lobby.code);
+    const btn = document.getElementById('btn-save-lobby')!;
+    btn.textContent = saved ? '★ Saved' : '☆ Save';
+    btn.setAttribute('aria-pressed', String(saved));
+  }
+
+  private renderSocialLists(): void {
+    const lobbies = this.social.lobbies();
+    const players = this.social.players();
+    const friends = players.filter((p) => p.friend);
+    const recent = players.filter((p) => !p.friend);
+
+    const button = (text: string, className: string, onClick: (btn: HTMLButtonElement) => void, label?: string) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = className;
+      btn.textContent = text;
+      if (label) btn.setAttribute('aria-label', label);
+      btn.addEventListener('click', () => onClick(btn));
+      return btn;
+    };
+    // The first tap asks, the second removes
+    const remove = (name: string, action: () => void) =>
+      button('✕', 'btn-mini', (btn) => {
+        if (btn.dataset.sure) {
+          action();
+          this.renderSocialLists();
+          return;
+        }
+        btn.dataset.sure = '1';
+        btn.textContent = 'Remove?';
+        btn.removeAttribute('aria-label');
+        setTimeout(() => {
+          delete btn.dataset.sure;
+          btn.textContent = '✕';
+          btn.setAttribute('aria-label', `Remove ${name}`);
+        }, 4000);
+      }, `Remove ${name}`);
+    const row = (title: string, meta: string, actions: HTMLElement[]) => {
+      const el = document.createElement('div');
+      el.className = 'room-item';
+      const info = document.createElement('div');
+      info.className = 'room-item-info';
+      const strong = document.createElement('strong');
+      strong.textContent = title;
+      const sub = document.createElement('div');
+      sub.className = 'room-item-meta';
+      sub.textContent = meta;
+      info.append(strong, sub);
+      const buttons = document.createElement('div');
+      buttons.className = 'room-item-actions';
+      buttons.append(...actions);
+      el.append(info, buttons);
+      return el;
+    };
+    const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const fill = (id: string, rows: HTMLElement[]) => {
+      document.getElementById(id)!.replaceChildren(...rows);
+      document.getElementById(`${id}-section`)!.hidden = rows.length === 0;
+    };
+
+    fill('saved-lobby-list', lobbies.map((l) =>
+      row(l.name, [l.code, l.mode, l.people.length ? `with ${l.people.join(', ')}` : ''].filter(Boolean).join(' • '), [
+        button('Join', 'btn btn-primary', () => this.joinLobby(l.code, l.mode), `Join ${l.name}`),
+        remove(l.name, () => this.social.removeLobby(l.code)),
+      ])
+    ));
+    fill('friend-list', friends.map((f) =>
+      row(`★ ${f.name}`, `Last played ${day(f.seenAt)}`, [
+        button('Play', 'btn btn-primary', () => void this.playWithFriend(f.id), `Play with ${f.name}`),
+        remove(f.name, () => this.social.removePlayer(f.id)),
+      ])
+    ));
+    fill('recent-list', recent.map((p) =>
+      row(p.name, `Last played ${day(p.seenAt)}`, [
+        button('+ Friend', 'btn-mini', () => {
+          this.social.addFriend(p.id);
+          this.renderSocialLists();
+        }, `Add ${p.name} as a friend`),
+      ])
+    ));
+  }
+
   private showActiveLobbyView(code: string): void {
+    document.getElementById('server-bar')!.hidden = true;
+    (document.getElementById('lobby-name-input') as HTMLInputElement).value = this.playerName;
+    this.renderLobbySaveButton();
     document.getElementById('lobby-browser-view')!.hidden = true;
     document.getElementById('lobby-room-view')!.hidden = false;
     document.getElementById('active-room-code')!.textContent = code;
@@ -616,6 +898,8 @@ class TurboSwipeApp {
   }
 
   private showLobbyBrowserView(): void {
+    document.getElementById('server-bar')!.hidden = false;
+    this.renderSocialLists();
     document.getElementById('lobby-browser-view')!.hidden = false;
     document.getElementById('lobby-room-view')!.hidden = true;
   }
@@ -629,10 +913,33 @@ class TurboSwipeApp {
     for (const p of this.onlineLobbyPlayers) {
       const li = document.createElement('li');
       const nameSpan = document.createElement('span');
-      nameSpan.textContent = `${p.name}${p.isHost ? ' ★' : ''}`;
+      nameSpan.className = 'player-name';
+      nameSpan.textContent = `${p.name}${p.isHost ? ' (host)' : ''}`;
       const stateSpan = document.createElement('span');
       stateSpan.textContent = p.ready ? '✓ READY' : '...';
-      li.append(nameSpan, stateSpan);
+      li.append(nameSpan);
+      const pid = p.pid;
+      if (pid && p.id !== this.localPlayerId && pid !== this.me?.pid) {
+        const known = this.social.player(pid);
+        if (known?.friend) {
+          const tag = document.createElement('span');
+          tag.className = 'friend-tag';
+          tag.textContent = known.name === p.name ? '★ Friend' : `★ You know them as ${known.name}`;
+          li.append(tag);
+        } else {
+          const add = document.createElement('button');
+          add.type = 'button';
+          add.className = 'btn-mini';
+          add.textContent = '+ Friend';
+          add.setAttribute('aria-label', `Add ${p.name} as a friend`);
+          add.addEventListener('click', () => {
+            this.social.addFriend(pid);
+            this.renderActiveLobbyPlayers();
+          });
+          li.append(add);
+        }
+      }
+      li.append(stateSpan);
       if (p.team === 'blue') blueList.appendChild(li);
       else orangeList.appendChild(li);
     }
@@ -641,6 +948,16 @@ class TurboSwipeApp {
     const botsBtn = document.getElementById('btn-toggle-bots')!;
     botsBtn.textContent = `Bots: ${this.onlineFillBots ? 'ON' : 'OFF'}`;
     botsBtn.classList.toggle('active', this.onlineFillBots);
+    const publicBtn = document.getElementById('btn-toggle-public')!;
+    publicBtn.textContent = this.onlinePublic ? 'Open to all' : 'Friends only';
+    publicBtn.classList.toggle('active', !this.onlinePublic);
+
+    const isHost = !!this.me?.isHost;
+    for (const id of ['btn-toggle-mode', 'btn-toggle-bots', 'btn-toggle-public', 'btn-lobby-start']) {
+      (document.getElementById(id) as HTMLButtonElement).disabled = !isHost;
+    }
+    this.onlineReady = !!this.me?.ready;
+    document.getElementById('btn-lobby-ready')!.textContent = this.onlineReady ? '✓ READY' : 'READY UP';
   }
 
   private enterOnlineMatch(state: MatchState): void {
@@ -656,7 +973,7 @@ class TurboSwipeApp {
   }
 
   private startLocalMatch(mode: '1v1' | '2v2' | 'freeplay'): void {
-    this.net.disconnect();
+    this.leaveLobby();
     this.appMode = 'local';
     this.localPlayerId = 'local-p1';
     const state = createInitialMatchState(mode);
@@ -732,7 +1049,7 @@ class TurboSwipeApp {
   }
 
   private returnToHome(): void {
-    this.net.disconnect();
+    this.leaveLobby();
     this.appMode = 'home';
     this.matchState = null;
     this.homeOverlay.hidden = false;
@@ -799,8 +1116,8 @@ class TurboSwipeApp {
       (myTeam === 'orange' && this.matchState.scoreOrange > this.matchState.scoreBlue);
 
     const resEl = document.getElementById('pm-result')!;
-    resEl.textContent = won ? '🏆 VICTORY!' : 'DEFEAT';
-    resEl.style.color = won ? '#00f0ff' : '#ff6a00';
+    resEl.textContent = !myCar ? 'MATCH OVER' : won ? '🏆 VICTORY!' : 'DEFEAT';
+    resEl.style.color = won || !myCar ? '#00f0ff' : '#ff6a00';
     document.getElementById('pm-score')!.textContent = `${this.matchState.scoreBlue} — ${this.matchState.scoreOrange}`;
 
     const statsEl = document.getElementById('pm-stats')!;

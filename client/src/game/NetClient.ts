@@ -1,5 +1,7 @@
 import {
   BotDifficulty,
+  CLOSE_FULL,
+  CLOSE_REPLACED,
   CarCosmetics,
   ClientMessage,
   GameEvent,
@@ -11,19 +13,22 @@ import {
   Team,
 } from '@turbo-swipe/shared';
 
+export type DisconnectReason = 'lost' | 'full' | 'replaced';
+
 export interface NetCallbacks {
   onWelcome: (msg: Extract<ServerMessage, { type: 'welcome' }>) => void;
   onLobbyUpdate: (msg: Extract<ServerMessage, { type: 'lobby_update' }>) => void;
   onSnapshot: (state: MatchState, events: GameEvent[]) => void;
   onQuickChat: (msg: Extract<ServerMessage, { type: 'quick_chat' }>) => void;
   onPing: (ms: number) => void;
-  onDisconnect: (reason: string) => void;
+  onDisconnect: (reason: DisconnectReason) => void;
 }
 
 export class NetClient {
   private ws: WebSocket | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private serverBaseUrl: string;
+  private lastMessageAt = 0;
   private callbacks: NetCallbacks;
   public playerId: string | null = null;
   public roomCode: string | null = null;
@@ -92,23 +97,24 @@ export class NetClient {
     return (await res.json()) as RoomSummary;
   }
 
-  connectRoom(code: string, name: string, cosmetics: CarCosmetics, mode: '1v1' | '2v2' = '1v1'): void {
+  connectRoom(code: string, mode: '1v1' | '2v2', who: { name: string; cosmetics: CarCosmetics; key: string; tab: string }): void {
     this.disconnect();
     const cleanCode = code.trim().toUpperCase();
     this.roomCode = cleanCode;
 
-    const ws = new WebSocket(this.wsUrl(`/ws/${encodeURIComponent(cleanCode)}?mode=${mode}`));
+    const ws = new WebSocket(this.wsUrl(`/ws/${encodeURIComponent(cleanCode)}?mode=${mode}&sid=${who.tab}`));
     this.ws = ws;
 
     ws.addEventListener('open', () => {
-      this.send({ type: 'join', name, cosmetics });
+      this.send({ type: 'join', name: who.name, cosmetics: who.cosmetics, key: who.key });
       this.pingTimer = setInterval(() => {
         this.send({ type: 'ping', t: performance.now() });
       }, 2000);
     });
 
     ws.addEventListener('message', (evt) => {
-      if (typeof evt.data !== 'string') return;
+      if (typeof evt.data !== 'string' || this.ws !== ws) return;
+      this.lastMessageAt = performance.now();
       let msg: ServerMessage;
       try {
         msg = JSON.parse(evt.data) as ServerMessage;
@@ -136,18 +142,35 @@ export class NetClient {
       }
     });
 
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', (evt) => {
       // Ignore stale close events from a socket we already intentionally disconnected/replaced
       if (this.ws !== ws) return;
       this.cleanup();
-      this.callbacks.onDisconnect('Disconnected from room');
+      this.callbacks.onDisconnect(evt.code === CLOSE_FULL ? 'full' : evt.code === CLOSE_REPLACED ? 'replaced' : 'lost');
     });
 
     ws.addEventListener('error', () => {
       if (this.ws !== ws) return;
       this.cleanup();
-      this.callbacks.onDisconnect('Connection error');
+      this.callbacks.onDisconnect('lost');
     });
+  }
+
+  /** Phones can cut a connection while you are in another app without saying so. Call this on coming back. */
+  checkAlive(): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState === WebSocket.CONNECTING) return;
+    const asked = performance.now();
+    this.send({ type: 'ping', t: asked });
+    setTimeout(() => {
+      if (this.ws !== ws || this.lastMessageAt >= asked) return;
+      this.disconnect();
+      this.callbacks.onDisconnect('lost');
+    }, 2500);
+  }
+
+  rename(name: string, cosmetics: CarCosmetics, key: string): void {
+    this.send({ type: 'join', name, cosmetics, key });
   }
 
   sendInput(input: PlayerInput): void {
@@ -178,8 +201,9 @@ export class NetClient {
     this.send({ type: 'quick_chat', text });
   }
 
-  get isConnected(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  /** Connected, or on the way there. */
+  get isActive(): boolean {
+    return this.ws !== null;
   }
 
   disconnect(): void {
