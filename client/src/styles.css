@@ -1515,3 +1515,106 @@ dialog.modal-dialog::backdrop {
     transform: translateX(0);
   }
 }
+
+/* A new player's warm-up */
+.warmup {
+  position: fixed;
+  top: calc(max(10px, var(--safe-top)) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 16px;
+  background: rgba(6, 10, 26, 0.86);
+  border: 1px solid rgba(0, 212, 255, 0.5);
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 24px);
+  pointer-events: auto;
+}
+
+.warmup[hidden] {
+  display: none;
+}
+
+.warmup small {
+  color: var(--gold);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.warmup small:empty {
+  display: none;
+}
+
+.warmup strong {
+  font-size: 0.95rem;
+  text-wrap: balance;
+}
+
+.warmup .hud-chip-btn {
+  flex-shrink: 0;
+}
+
+.warming-up .center-banner,
+.warming-up .center-banner.banner-major {
+  top: calc(max(10px, var(--safe-top)) + 124px);
+}
+
+.touch-btn {
+  transition: opacity 0.15s ease;
+}
+
+.touch-btn.faded {
+  opacity: 0.28;
+}
+
+.pm-record {
+  margin: -6px 0 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #7df3ff;
+}
+
+.pm-record[hidden] {
+  display: none;
+}
+
+details.server-bar {
+  display: block;
+}
+
+.server-bar summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.server-bar summary .server-status {
+  margin-left: 8px;
+}
+
+.server-bar[open] summary {
+  margin-bottom: 10px;
+}
+
+/* Ready and Start stay in reach however long the lobby gets */
+.room-start-bar {
+  position: sticky;
+  bottom: -16px;
+  align-items: center;
+  margin: 12px -20px -16px;
+  padding: 10px 20px 14px;
+  background: var(--surface-strong);
+  border-top: 1px solid var(--border);
+}
+
+.lobby-wait {
+  flex: 1;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-wrap: balance;
+}

@@ -84,6 +84,7 @@ interface CarVisual {
   sonicCone: THREE.Mesh;
   shadowBlob: THREE.Mesh;
   nameSprite: THREE.Sprite;
+  noseArrow: THREE.Mesh | null;
   cachedName: string;
 }
 
@@ -144,6 +145,7 @@ export class Renderer3D {
   private ballRing: THREE.Object3D | null = null;
   private ballShadow: THREE.Mesh;
   private ballLight: THREE.PointLight;
+  private screenPoint = new THREE.Vector3();
   private ballHalo: THREE.Sprite;
 
   // Shared geometries reused across all car instances (saves GPU memory & disposal work)
@@ -1557,7 +1559,7 @@ export class Renderer3D {
     return p;
   }
 
-  private createCarVisual(name: string, team: Team, cosmetics: CarCosmetics, addShadow = true): CarVisual {
+  private createCarVisual(name: string, team: Team, cosmetics: CarCosmetics, addShadow = true, isMe = false): CarVisual {
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
     const modelOffset = new THREE.Group();
@@ -1665,7 +1667,9 @@ export class Renderer3D {
     const shadowBlob = this.createShadowBlob(1.4);
     if (addShadow) this.scene.add(shadowBlob);
 
-    const nameSprite = this.createNameplate(name, team);
+    const nameSprite = this.createNameplate(name, team, isMe);
+    const noseArrow = isMe ? this.createNoseArrow(team) : null;
+    if (noseArrow) root.add(noseArrow);
     if (addShadow) this.scene.add(nameSprite);
 
     const vis: CarVisual = {
@@ -1697,6 +1701,7 @@ export class Renderer3D {
       sonicCone,
       shadowBlob,
       nameSprite,
+      noseArrow,
       cachedName: name,
     };
 
@@ -1716,12 +1721,35 @@ export class Renderer3D {
     (vis.sonicCone.material as THREE.Material).dispose();
     vis.shadowBlob.geometry.dispose();
     (vis.shadowBlob.material as THREE.Material).dispose();
+    if (vis.noseArrow) {
+      vis.noseArrow.geometry.dispose();
+      (vis.noseArrow.material as THREE.Material).dispose();
+    }
     const nMat = vis.nameSprite.material as THREE.SpriteMaterial;
     nMat.map?.dispose();
     nMat.dispose();
   }
 
-  private createNameplate(name: string, team: Team): THREE.Sprite {
+  /** Points the way the player's own car is facing, which is hard to see on a small screen. */
+  private createNoseArrow(team: Team): THREE.Mesh {
+    const shape = new THREE.Shape([new THREE.Vector2(0, 0.62), new THREE.Vector2(1.0, 0), new THREE.Vector2(0, -0.62), new THREE.Vector2(0.28, 0)]);
+    const arrow = new THREE.Mesh(
+      new THREE.ShapeGeometry(shape),
+      new THREE.MeshBasicMaterial({
+        color: team === 'blue' ? '#7df3ff' : '#ffc48a',
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthTest: false,
+        fog: false,
+      })
+    );
+    arrow.position.set(2.1, 0, 0);
+    arrow.renderOrder = 6;
+    return arrow;
+  }
+
+  private createNameplate(name: string, team: Team, isMe = false): THREE.Sprite {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 64;
@@ -1734,7 +1762,7 @@ export class Renderer3D {
       grad.addColorStop(0, 'rgba(255, 106, 0, 0.94)');
       grad.addColorStop(1, 'rgba(255, 42, 157, 0.94)');
     }
-    ctx.fillStyle = grad;
+    ctx.fillStyle = isMe ? 'rgba(4, 10, 28, 0.9)' : grad;
     ctx.beginPath();
     ctx.roundRect(16, 14, 224, 36, 18);
     ctx.fill();
@@ -1746,12 +1774,23 @@ export class Renderer3D {
     ctx.font = '900 21px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(name.slice(0, 14).toUpperCase(), 128, 33);
+    if (isMe) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 32px system-ui, sans-serif';
+      ctx.fillText('YOU', 128, 34);
+      ctx.beginPath();
+      ctx.moveTo(114, 49);
+      ctx.lineTo(142, 49);
+      ctx.lineTo(128, 63);
+      ctx.fill();
+    } else {
+      ctx.fillText(name.slice(0, 14).toUpperCase(), 128, 33);
+    }
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
-    sprite.scale.set(3.0, 0.74, 1);
+    sprite.scale.set(3.0, 0.74, 1).multiplyScalar(isMe ? 1.5 : 1);
     return sprite;
   }
 
@@ -2344,7 +2383,7 @@ export class Renderer3D {
       const wrapId = car.cosmetics.wrapId ?? '67lord';
       let vis = this.carVisuals.get(car.id);
       if (!vis) {
-        vis = this.createCarVisual(car.name, car.team, car.cosmetics, true);
+        vis = this.createCarVisual(car.name, car.team, car.cosmetics, true, car.id === localPlayerId);
         this.carVisuals.set(car.id, vis);
         this.scene.add(vis.root);
       } else {
@@ -2356,7 +2395,7 @@ export class Renderer3D {
           oldMat.map?.dispose();
           oldMat.dispose();
           this.scene.remove(vis.nameSprite);
-          vis.nameSprite = this.createNameplate(car.name, car.team);
+          vis.nameSprite = this.createNameplate(car.name, car.team, !!vis.noseArrow);
           this.scene.add(vis.nameSprite);
           vis.cachedName = car.name;
         }
@@ -2556,6 +2595,12 @@ export class Renderer3D {
     posAttr.needsUpdate = true;
     this.ballTrailMat.color.set(accentHex).multiplyScalar(1.35);
     this.ballTrailMat.opacity = 0.28 + speedNorm * 0.52;
+  }
+
+  /** Where a spot in the arena appears on the screen, in CSS pixels. */
+  toScreen(x: number, y: number): { x: number; y: number } {
+    this.screenPoint.set(x, y, 0).project(this.camera);
+    return { x: ((this.screenPoint.x + 1) / 2) * window.innerWidth, y: ((1 - this.screenPoint.y) / 2) * window.innerHeight };
   }
 
   private updateMatchCamera(dt: number, ball: BallState, car: CarState | null): void {
