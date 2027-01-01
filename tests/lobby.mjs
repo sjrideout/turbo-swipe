@@ -39,7 +39,7 @@ async function player(name, options, share) {
 }
 const open = async (page, path = '/') => {
   await page.goto(url + path);
-  await page.waitForFunction(() => !document.getElementById('boot-loader'));
+  await page.locator('#boot-loader').waitFor({ state: 'detached' });
 };
 const shot = (page, name) => SHOTS && page.screenshot({ path: join(SHOTS, name + '.png') });
 const list = (page, id) => page.locator(`#${id}`).innerText();
@@ -86,7 +86,7 @@ try {
   check(true, 'a friend who changes their name is still shown as the person you know');
 
   await host.evaluate(() => window.sockets.at(-1).close());
-  await host.waitForFunction(() => window.sockets.length > 1 && window.sockets.at(-1).readyState === 1);
+  await host.waitForFunction(() => window.sockets.length > 1 && window.sockets.at(-1).readyState === 1, null, { polling: 100 });
   await host.locator('.player-name', { hasText: 'Jo (host)' }).or(host.locator('.player-name', { hasText: 'Jo' })).first().waitFor();
   check(await host.locator('#active-room-code').innerText() === code, 'a dropped connection goes back into the lobby');
 
