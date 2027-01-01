@@ -17,7 +17,7 @@ function offlineCopy(): Plugin {
       const files = readdirSync(OUT, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
         .map((f) => relative(OUT, join(f.parentPath, f.name)).replace(/\\/g, '/'))
-        .filter((f) => f !== 'sw.js')
+        .filter((f) => f !== 'sw.js' && f !== 'preview.jpg')
         .sort();
       const hash = createHash('sha256');
       for (const f of files) hash.update(f).update(readFileSync(join(OUT, f)));
