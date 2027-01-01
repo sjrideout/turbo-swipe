@@ -17,6 +17,7 @@ npm run dev
 
 ## Features
 
+- **Lobbies with friends**: **Invite Friends** opens the phone's share sheet with a link straight into the lobby (laptops copy the link). Lobbies you share or save, friends, and recent players are kept on your own device; there are no accounts. Shared lobbies go **Friends only**, and the server keeps a lobby's settings for 90 days after its last use.
 - **120Hz Sideswipe Physics (`packages/shared`)**: Curved-corner wall & ceiling driving, 360° 1-stick aerial aiming, directional dodge flips, flip resets (+35 boost), Red/Gold/Purple power shots, 0-second overtime rule, and Rookie/Pro/All-Star AI bots.
 - **Blender 5.x CC0 Asset Pipeline (`pipeline/simplify_assets.py`)**: Downloads & simplifies 6 genuine **CC0 1.0** car models (Quaternius Realistic Car Pack + Kenney Car Kit 3.1) by 54%–61% down to 937–1,246 triangles each, separates wheel pivots, attaches twin rocket thrusters, removes textures in favor of team-paintable PBR slots, and exports ultra-compact GLBs (`client/public/models/`).
   - Re-run anytime: `npm run assets:simplify`
@@ -37,4 +38,4 @@ npm run dev
     ```bash
     PROJECT_ID="your-gcp-project" REGION="us-central1" npm run deploy:cloudrun
     ```
-  - Paste either deployed HTTPS URL into **Online Lobby → Server URL** inside the game.
+  - Paste either deployed HTTPS URL into **Online Lobby → Server Address** inside the game.

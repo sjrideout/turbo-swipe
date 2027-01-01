@@ -1293,6 +1293,68 @@ dialog.modal-dialog::backdrop {
   border: 1px solid var(--border);
 }
 
+.room-item-info {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.server-bar[hidden],
+.lobby-notice[hidden] {
+  display: none;
+}
+
+.lobby-notice {
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  background: rgba(0, 212, 255, 0.12);
+  border: 1px solid rgba(0, 212, 255, 0.35);
+}
+
+.lobby-notice.err {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lobby-name {
+  display: flex;
+  flex: 1 1 170px;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lobby-name input {
+  flex: 1;
+  inline-size: 0;
+  min-inline-size: 0;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: var(--text);
+}
+
 .room-item-meta {
   font-size: 0.76rem;
   color: var(--muted);
@@ -1324,8 +1386,15 @@ dialog.modal-dialog::backdrop {
   letter-spacing: 0.14em;
 }
 
+.room-toggles button:disabled,
+.room-start-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .room-toggles {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -1372,8 +1441,23 @@ dialog.modal-dialog::backdrop {
   gap: 6px;
 }
 
+.player-name {
+  flex: 1 1 80px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.friend-tag {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--green);
+}
+
 .player-list li {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   justify-content: space-between;
   font-size: 0.84rem;
   padding: 6px 8px;

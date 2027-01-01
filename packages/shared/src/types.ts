@@ -135,6 +135,8 @@ export interface LobbyPlayerInfo {
   team: Team;
   ready: boolean;
   isHost: boolean;
+  /** Stays the same between visits and can't be copied. Missing for older games. */
+  pid?: string;
   cosmetics: CarCosmetics;
 }
 
@@ -152,7 +154,7 @@ export interface RoomSummary {
 
 // Client <-> Server WebSocket messages
 export type ClientMessage =
-  | { type: 'join'; name: string; cosmetics: CarCosmetics; team?: Team }
+  | { type: 'join'; name: string; cosmetics: CarCosmetics; team?: Team; key?: string }
   | { type: 'set_team'; team: Team }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'set_config'; mode?: '1v1' | '2v2'; fillBots?: boolean; botDifficulty?: BotDifficulty; isPublic?: boolean }

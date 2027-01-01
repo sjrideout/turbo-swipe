@@ -1,6 +1,7 @@
 import {
   BotDifficulty,
-  CarCosmetics,
+  CLOSE_FULL,
+  CLOSE_REPLACED,
   ClientMessage,
   GameEvent,
   LobbyPlayerInfo,
@@ -8,23 +9,29 @@ import {
   PHYSICS,
   PlayerInput,
   RoomSummary,
+  SILENT_SEAT_MS,
   ServerMessage,
   Team,
+  cleanCosmetics,
+  cleanName,
   computeBotInput,
   createCar,
   createDefaultCosmetics,
   createInitialMatchState,
+  publicPlayerId,
   resetKickoff,
   stepMatch,
 } from '@turbo-swipe/shared';
 
 export interface RoomSocket {
   send(data: string): void;
-  close(): void;
+  close(code?: number): void;
 }
 
 interface ConnectedPlayer {
   id: string;
+  sid: string | null;
+  lastSeen: number;
   socket: RoomSocket;
   info: LobbyPlayerInfo;
   input: PlayerInput;
@@ -61,9 +68,9 @@ export class GameRoomController {
     }
   ) {
     this.code = code;
-    this.name = opts?.name?.trim() || `Arena ${code}`;
+    this.name = cleanName(opts?.name, `Arena ${code}`, 32);
     this.mode = opts?.mode ?? '1v1';
-    this.isPublic = opts?.isPublic ?? true;
+    this.isPublic = opts?.isPublic ?? false; // a code nobody set up stays off the public list
     this.fillBots = opts?.fillBots ?? true;
     this.botDifficulty = opts?.botDifficulty ?? 'chill';
     this.onSummaryChange = opts?.onSummaryChange;
@@ -113,19 +120,48 @@ export class GameRoomController {
     return blue <= orange ? 'blue' : 'orange';
   }
 
-  addConnection(socket: RoomSocket, playerId: string): void {
+  /** Frees this tab's old seat, then says whether there is room. */
+  private takeSeat(sid: string | null): { ok: boolean; previous?: LobbyPlayerInfo } {
+    let previous: LobbyPlayerInfo | undefined;
+    for (const p of [...this.players.values()]) {
+      if (sid && p.sid === sid) {
+        previous = { ...p.info };
+        this.drop(p, CLOSE_REPLACED);
+      }
+    }
+    if (this.players.size >= this.maxPlayers) {
+      const silent = [...this.players.values()].find((p) => Date.now() - p.lastSeen > SILENT_SEAT_MS);
+      if (silent) this.drop(silent, CLOSE_FULL);
+    }
+    return { ok: this.players.size < this.maxPlayers, previous };
+  }
+
+  private drop(player: ConnectedPlayer, code: number): void {
+    this.removeConnection(player.id);
+    player.socket.close(code);
+  }
+
+  addConnection(socket: RoomSocket, playerId: string, sid: string | null): void {
+    const seat = this.takeSeat(sid);
+    if (!seat.ok) {
+      socket.close(CLOSE_FULL);
+      return;
+    }
     this.emptySince = null;
-    const isFirst = this.players.size === 0;
-    const team = this.pickTeam();
+    const isHost = this.players.size === 0 || !!seat.previous?.isHost;
+    if (isHost) for (const p of this.players.values()) p.info.isHost = false;
+    const team = this.pickTeam(seat.previous?.team);
     const player: ConnectedPlayer = {
       id: playerId,
+      sid,
+      lastSeen: Date.now(),
       socket,
       info: {
         id: playerId,
         name: `Pilot ${playerId.slice(-4).toUpperCase()}`,
         team,
         ready: false,
-        isHost: isFirst,
+        isHost,
         cosmetics: createDefaultCosmetics(team),
       },
       input: { moveX: 0, moveY: 0, jump: false, jumpPressed: false, boost: false, airRoll: false },
@@ -169,6 +205,7 @@ export class GameRoomController {
 
     if (this.players.size === 0) {
       this.stopLoop();
+      this.state.phase = 'lobby';
       this.emptySince = Date.now();
       this.onSummaryChange?.(null);
     } else {
@@ -180,25 +217,22 @@ export class GameRoomController {
   handleMessage(playerId: string, raw: string): void {
     const player = this.players.get(playerId);
     if (!player) return;
+    player.lastSeen = Date.now();
     let msg: ClientMessage;
     try {
       msg = JSON.parse(raw) as ClientMessage;
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
 
     switch (msg.type) {
       case 'join': {
-        const cleanName = (msg.name || 'Pilot').trim().slice(0, 16) || 'Pilot';
-        player.info.name = cleanName;
-        if (msg.cosmetics) {
-          player.info.cosmetics = msg.cosmetics;
-        }
-        if (msg.team) {
-          player.info.team = this.pickTeam(msg.team);
-        }
-        // If joining mid-game with an open bot slot, take over the bot's car!
-        if (this.state.phase !== 'lobby' && this.state.phase !== 'finished') {
+        player.info.name = cleanName(msg.name, 'Pilot');
+        if (msg.cosmetics) player.info.cosmetics = cleanCosmetics(msg.cosmetics, player.info.team);
+        if (msg.team) player.info.team = this.pickTeam(msg.team);
+        // Joining mid-match takes over a bot's car, so a friend who opens the link late still gets to play
+        if (this.state.phase !== 'lobby' && this.state.phase !== 'finished' && !this.state.cars.some((c) => c.id === playerId)) {
           const botCar = this.state.cars.find((c) => c.isBot && c.team === player.info.team) ?? this.state.cars.find((c) => c.isBot);
           if (botCar) {
             botCar.id = player.id;
@@ -210,6 +244,11 @@ export class GameRoomController {
         }
         this.broadcastLobby();
         this.onSummaryChange?.(this.getSummary());
+        void publicPlayerId(msg.key).then((pid) => {
+          if (!pid || pid === player.info.pid || !this.players.has(playerId)) return;
+          player.info.pid = pid;
+          this.broadcastLobby();
+        });
         break;
       }
 
@@ -240,9 +279,9 @@ export class GameRoomController {
 
       case 'set_config': {
         if (!player.info.isHost || this.state.phase !== 'lobby') return;
-        if (msg.mode) this.mode = msg.mode;
+        if (msg.mode === '2v2' || (msg.mode === '1v1' && this.players.size <= 2)) this.mode = msg.mode;
         if (typeof msg.fillBots === 'boolean') this.fillBots = msg.fillBots;
-        if (msg.botDifficulty) this.botDifficulty = msg.botDifficulty;
+        if (msg.botDifficulty && ['chill', 'rookie', 'pro', 'allstar'].includes(msg.botDifficulty)) this.botDifficulty = msg.botDifficulty;
         if (typeof msg.isPublic === 'boolean') this.isPublic = msg.isPublic;
         this.broadcastLobby();
         this.onSummaryChange?.(this.getSummary());
@@ -263,6 +302,7 @@ export class GameRoomController {
       }
 
       case 'input': {
+        if (!msg.input || typeof msg.input !== 'object') return;
         if (msg.input.jumpPressed) {
           player.pendingJumpEdge = true;
         }
@@ -432,13 +472,4 @@ export class GameRoomController {
       }
     }
   }
-}
-
-export function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
 }

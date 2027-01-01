@@ -1,7 +1,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GameRoomController, generateRoomCode } from './room.js';
+import { generateRoomCode } from '@turbo-swipe/shared';
+import { GameRoomController } from './room.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const rooms = new Map<string, GameRoomController>();
@@ -149,9 +150,10 @@ server.on('upgrade', (req, socket, head) => {
         send: (data) => {
           if (ws.readyState === WebSocket.OPEN) ws.send(data);
         },
-        close: () => ws.close(),
+        close: (closeCode) => ws.close(closeCode),
       },
-      playerId
+      playerId,
+      url.searchParams.get('sid')
     );
 
     ws.on('message', (buf) => {

@@ -1,5 +1,7 @@
 import {
   BotDifficulty,
+  CLOSE_FULL,
+  CLOSE_REPLACED,
   ClientMessage,
   GameEvent,
   LobbyPlayerInfo,
@@ -7,12 +9,17 @@ import {
   PHYSICS,
   PlayerInput,
   RoomSummary,
+  SILENT_SEAT_MS,
   ServerMessage,
   Team,
+  cleanCosmetics,
+  cleanName,
   computeBotInput,
   createCar,
   createDefaultCosmetics,
   createInitialMatchState,
+  generateRoomCode,
+  publicPlayerId,
   resetKickoff,
   stepMatch,
 } from '@turbo-swipe/shared';
@@ -92,13 +99,6 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
-function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
-}
-
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -129,7 +129,7 @@ export default {
       const mode = body.mode === '2v2' ? '2v2' : '1v1';
       const summary: RoomSummary = {
         code,
-        name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : `Arena ${code}`,
+        name: cleanName(body.name, `Arena ${code}`, 32),
         mode,
         players: 0,
         maxPlayers: mode === '2v2' ? 4 : 2,
@@ -246,8 +246,15 @@ export class LobbyDirectory {
   }
 }
 
+/** How long an unused lobby keeps its settings. */
+const KEEP_LOBBY_MS = 90 * 24 * 60 * 60 * 1000;
+
+type LobbySettings = Pick<RoomSummary, 'name' | 'mode' | 'isPublic' | 'fillBots'> & { botDifficulty: BotDifficulty };
+
 interface CfPlayer {
   id: string;
+  sid: string | null;
+  lastSeen: number;
   ws: WebSocket;
   info: LobbyPlayerInfo;
   input: PlayerInput;
@@ -259,10 +266,11 @@ interface CfPlayer {
  */
 export class GameRoom {
   private env: Env;
+  private storage: DurableObjectStorage;
   private code = 'ROOM';
   private name = 'Turbo Arena';
   private mode: '1v1' | '2v2' = '1v1';
-  private isPublic = true;
+  private isPublic = false; // a code nobody set up stays off the public list
   private fillBots = true;
   private botDifficulty: BotDifficulty = 'chill';
   private state: MatchState = createInitialMatchState('1v1');
@@ -273,9 +281,36 @@ export class GameRoom {
   private snapshotCounter = 0;
   private queuedEvents: GameEvent[] = [];
 
-  constructor(_ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, env: Env) {
     this.env = env;
+    this.storage = ctx.storage;
     this.state.phase = 'lobby';
+    // Cloudflare forgets an empty lobby within seconds, so its settings are kept in storage for saved lobbies and links
+    void ctx.blockConcurrencyWhile(async () => {
+      const saved = await this.storage.get<LobbySettings>('settings');
+      if (!saved) return;
+      this.name = saved.name;
+      this.mode = saved.mode;
+      this.isPublic = saved.isPublic;
+      this.fillBots = saved.fillBots;
+      this.botDifficulty = saved.botDifficulty;
+    });
+  }
+
+  /** Runs once a lobby has gone unused for KEEP_LOBBY_MS. */
+  async alarm(): Promise<void> {
+    if (this.players.size === 0) await this.storage.deleteAll();
+    else await this.storage.setAlarm(Date.now() + KEEP_LOBBY_MS);
+  }
+
+  private async saveSettings(): Promise<void> {
+    const { name, mode, isPublic, fillBots, botDifficulty } = this;
+    await this.storage.put<LobbySettings>('settings', { name, mode, isPublic, fillBots, botDifficulty });
+    await this.storage.setAlarm(Date.now() + KEEP_LOBBY_MS);
+  }
+
+  private async renewSettings(): Promise<void> {
+    if (await this.storage.get('settings')) await this.storage.setAlarm(Date.now() + KEEP_LOBBY_MS);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -288,6 +323,7 @@ export class GameRoom {
       this.mode = cfg.mode;
       this.isPublic = cfg.isPublic;
       this.fillBots = cfg.fillBots;
+      await this.saveSettings();
       return jsonResponse({ ok: true });
     }
 
@@ -299,11 +335,21 @@ export class GameRoom {
       const [client, server] = Object.values(pair);
       server.accept();
 
+      const sid = url.searchParams.get('sid');
+      const seat = this.takeSeat(sid);
+      if (!seat.ok) {
+        server.close(CLOSE_FULL, 'full');
+        return new Response(null, { status: 101, webSocket: client });
+      }
+
       const playerId = `cf_${crypto.randomUUID().slice(0, 8)}`;
-      const isHost = this.players.size === 0;
-      const team = this.pickTeam();
+      const isHost = this.players.size === 0 || !!seat.previous?.isHost;
+      if (isHost) for (const p of this.players.values()) p.info.isHost = false;
+      const team = this.pickTeam(seat.previous?.team);
       const player: CfPlayer = {
         id: playerId,
+        sid,
+        lastSeen: Date.now(),
         ws: server,
         info: {
           id: playerId,
@@ -357,6 +403,31 @@ export class GameRoom {
     return Array.from(this.players.values()).map((p) => p.info);
   }
 
+  /** Frees this tab's old seat, then says whether there is room. */
+  private takeSeat(sid: string | null): { ok: boolean; previous?: LobbyPlayerInfo } {
+    let previous: LobbyPlayerInfo | undefined;
+    for (const p of [...this.players.values()]) {
+      if (sid && p.sid === sid) {
+        previous = { ...p.info };
+        this.drop(p, CLOSE_REPLACED);
+      }
+    }
+    if (this.players.size >= this.maxPlayers) {
+      const silent = [...this.players.values()].find((p) => Date.now() - p.lastSeen > SILENT_SEAT_MS);
+      if (silent) this.drop(silent, CLOSE_FULL);
+    }
+    return { ok: this.players.size < this.maxPlayers, previous };
+  }
+
+  private drop(player: CfPlayer, code: number): void {
+    this.onDisconnect(player.id);
+    try {
+      player.ws.close(code);
+    } catch {
+      // already closed
+    }
+  }
+
   private pickTeam(requested?: Team): Team {
     let blue = 0;
     let orange = 0;
@@ -387,6 +458,7 @@ export class GameRoom {
     if (this.players.size === 0) {
       this.stopLoop();
       this.state.phase = 'lobby';
+      void this.renewSettings();
     } else {
       this.broadcastLobby();
     }
@@ -396,17 +468,35 @@ export class GameRoom {
   private handleMessage(playerId: string, raw: string): void {
     const player = this.players.get(playerId);
     if (!player) return;
+    player.lastSeen = Date.now();
     let msg: ClientMessage;
     try {
       msg = JSON.parse(raw) as ClientMessage;
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
     switch (msg.type) {
       case 'join':
-        player.info.name = (msg.name || 'Pilot').trim().slice(0, 16) || 'Pilot';
-        if (msg.cosmetics) player.info.cosmetics = msg.cosmetics;
+        player.info.name = cleanName(msg.name, 'Pilot');
+        if (msg.cosmetics) player.info.cosmetics = cleanCosmetics(msg.cosmetics, player.info.team);
         if (msg.team) player.info.team = this.pickTeam(msg.team);
+        // Joining mid-match takes over a bot's car, so a friend who opens the link late still gets to play
+        if (this.state.phase !== 'lobby' && this.state.phase !== 'finished' && !this.state.cars.some((c) => c.id === playerId)) {
+          const botCar = this.state.cars.find((c) => c.isBot && c.team === player.info.team) ?? this.state.cars.find((c) => c.isBot);
+          if (botCar) {
+            botCar.id = player.id;
+            botCar.name = player.info.name;
+            botCar.isBot = false;
+            botCar.cosmetics = player.info.cosmetics;
+            player.info.team = botCar.team;
+          }
+        }
+        void publicPlayerId(msg.key).then((pid) => {
+          if (!pid || pid === player.info.pid || !this.players.has(playerId)) return;
+          player.info.pid = pid;
+          this.broadcastLobby();
+        });
         this.broadcastLobby();
         void this.syncDirectory();
         break;
@@ -425,10 +515,11 @@ export class GameRoom {
         break;
       case 'set_config':
         if (!player.info.isHost || this.state.phase !== 'lobby') return;
-        if (msg.mode) this.mode = msg.mode;
+        if (msg.mode === '2v2' || (msg.mode === '1v1' && this.players.size <= 2)) this.mode = msg.mode;
         if (typeof msg.fillBots === 'boolean') this.fillBots = msg.fillBots;
-        if (msg.botDifficulty) this.botDifficulty = msg.botDifficulty;
+        if (msg.botDifficulty && ['chill', 'rookie', 'pro', 'allstar'].includes(msg.botDifficulty)) this.botDifficulty = msg.botDifficulty;
         if (typeof msg.isPublic === 'boolean') this.isPublic = msg.isPublic;
+        void this.saveSettings();
         this.broadcastLobby();
         void this.syncDirectory();
         break;
@@ -439,6 +530,7 @@ export class GameRoom {
         if (this.state.phase === 'finished') this.startMatch();
         break;
       case 'input':
+        if (!msg.input || typeof msg.input !== 'object') break;
         if (msg.input.jumpPressed) player.pendingJumpEdge = true;
         player.input = msg.input;
         break;

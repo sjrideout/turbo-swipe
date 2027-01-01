@@ -19,7 +19,6 @@
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Turbo Swipe" />
     <meta property="og:description" content="High-flying 3D rocket car soccer. Play bots or friends online, free in your browser." />
-    <meta property="og:url" content="https://turbo-swipe.rideout.xyz/" />
     <meta property="og:image" content="https://turbo-swipe.rideout.xyz/preview.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
   </head>
@@ -274,7 +273,44 @@
           </header>
 
           <div class="modal-body lobby-body">
-            <div class="server-bar">
+            <div id="lobby-notice" class="lobby-notice" role="status" hidden></div>
+
+            <div id="lobby-browser-view">
+              <div class="lobby-actions-row">
+                <button type="button" id="btn-quickmatch-1v1" class="btn btn-primary">⚡ Quick Match 1v1</button>
+                <button type="button" id="btn-quickmatch-2v2" class="btn btn-cyan">⚡ Quick Match 2v2</button>
+                <button type="button" id="btn-create-room" class="btn btn-orange">+ Create Room</button>
+              </div>
+
+              <div class="join-code-row">
+                <label class="sr-only" for="room-code-input">Room Code</label>
+                <input id="room-code-input" type="text" maxlength="6" placeholder="ENTER LOBBY CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <button type="button" id="btn-join-code" class="btn btn-ghost">Join Code</button>
+              </div>
+
+              <div id="saved-lobby-list-section" hidden>
+                <div class="room-list-header"><h2>Saved Lobbies</h2></div>
+                <div id="saved-lobby-list" class="room-list"></div>
+              </div>
+
+              <div id="friend-list-section" hidden>
+                <div class="room-list-header"><h2>Friends</h2></div>
+                <div id="friend-list" class="room-list"></div>
+              </div>
+
+              <div id="recent-list-section" hidden>
+                <div class="room-list-header"><h2>Recently Played With</h2></div>
+                <div id="recent-list" class="room-list"></div>
+              </div>
+
+              <div class="room-list-header">
+                <h2>Open Rooms</h2>
+                <button type="button" id="btn-reload-list" class="btn-link">Refresh</button>
+              </div>
+              <div id="public-room-list" class="room-list"></div>
+            </div>
+
+            <div id="server-bar" class="server-bar">
               <label for="server-url-input">Server Address</label>
               <div class="server-input-row">
                 <input
@@ -287,26 +323,6 @@
               <div id="server-status" class="server-status">Connecting...</div>
             </div>
 
-            <div id="lobby-browser-view">
-              <div class="lobby-actions-row">
-                <button type="button" id="btn-quickmatch-1v1" class="btn btn-primary">⚡ Quick Match 1v1</button>
-                <button type="button" id="btn-quickmatch-2v2" class="btn btn-cyan">⚡ Quick Match 2v2</button>
-                <button type="button" id="btn-create-room" class="btn btn-orange">+ Create Room</button>
-              </div>
-
-              <div class="join-code-row">
-                <label class="sr-only" for="room-code-input">Room Code</label>
-                <input id="room-code-input" type="text" maxlength="6" placeholder="ENTER 4-LETTER CODE" />
-                <button type="button" id="btn-join-code" class="btn btn-ghost">Join Code</button>
-              </div>
-
-              <div class="room-list-header">
-                <h2>Open Rooms</h2>
-                <button type="button" id="btn-reload-list" class="btn-link">Refresh</button>
-              </div>
-              <div id="public-room-list" class="room-list"></div>
-            </div>
-
             <div id="lobby-room-view" hidden>
               <div class="room-banner">
                 <div>
@@ -316,8 +332,19 @@
                 <div class="room-toggles">
                   <button type="button" id="btn-toggle-mode" class="seg-btn">1v1</button>
                   <button type="button" id="btn-toggle-bots" class="seg-btn active">Bots: ON</button>
+                  <button type="button" id="btn-toggle-public" class="seg-btn">Open to all</button>
                 </div>
                 <button type="button" id="btn-leave-room" class="btn btn-ghost">Leave</button>
+              </div>
+
+              <div class="invite-row">
+                <button type="button" id="btn-share-lobby" class="btn btn-orange">INVITE FRIENDS</button>
+                <button type="button" id="btn-copy-link" class="btn btn-ghost">Copy Link</button>
+                <button type="button" id="btn-save-lobby" class="btn btn-ghost" aria-pressed="false">☆ Save</button>
+                <label class="lobby-name">
+                  <span>Your name</span>
+                  <input id="lobby-name-input" type="text" maxlength="16" autocomplete="off" />
+                </label>
               </div>
 
               <div class="teams-grid">
