@@ -48,6 +48,7 @@ export interface CarState {
 
   boost: number;        // 0..100
   isBoosting: boolean;
+  boostSpent?: boolean; // ran dry with Boost held: waits for a new press or a part-full tank
   hasFlip: boolean;
   flipTimer: number;    // > 0 during dodge flip animation
   flipDirX: number;
@@ -66,6 +67,7 @@ export interface CarState {
   saves: number;
   shots: number;
   demos?: number;
+  stillTicks?: number;  // bots only: how long the car and the ball have both stood still
 }
 
 export interface BallState {
@@ -119,6 +121,7 @@ export interface MatchState {
   timeRemaining: number; // seconds (counts down in regulation, up in overtime)
   isOvertime: boolean;
   phaseTimer: number;    // countdown / goal celebration timer
+  kickoffTick?: number;  // tick at which play last started
   scoreBlue: number;
   scoreOrange: number;
   lastScorerName: string;

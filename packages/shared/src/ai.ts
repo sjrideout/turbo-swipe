@@ -1,6 +1,10 @@
 import { ARENA, PHYSICS } from './constants.js';
 import { BotDifficulty, CarState, MatchState, PlayerInput } from './types.js';
 
+/** How long a bot and the ball may both stand still, and how long it then backs off, in ticks. */
+const STILL_LIMIT = 240;
+const BACK_OFF_TICKS = 96;
+
 /**
  * 4-Tier Tuned Sideswipe AI Bot:
  * - chill (default): Relaxed, fun, beatable — great for learning aerials & scoring bangers!
@@ -11,6 +15,16 @@ import { BotDifficulty, CarState, MatchState, PlayerInput } from './types.js';
 export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
   const diff: BotDifficulty = car.botDifficulty ?? 'chill';
   const ball = state.ball;
+
+  // A ball resting in a corner can leave the bot pushing on it forever, so it backs off and comes at it again
+  const still = state.phase === 'playing' && Math.hypot(car.vx, car.vy) < 1.5 && Math.hypot(ball.vx, ball.vy) < 1.5;
+  if (still || (car.stillTicks ?? 0) >= STILL_LIMIT) car.stillTicks = (car.stillTicks ?? 0) + 1;
+  else car.stillTicks = 0;
+  if (car.stillTicks >= STILL_LIMIT) {
+    if (car.stillTicks >= STILL_LIMIT + BACK_OFF_TICKS) car.stillTicks = 0;
+    const jumpPressed = car.stillTicks === STILL_LIMIT;
+    return { moveX: car.x > 0 ? -1 : 1, moveY: 0, jump: jumpPressed, jumpPressed, boost: false, airRoll: false };
+  }
 
   const skill =
     diff === 'chill'
@@ -121,7 +135,9 @@ export function computeBotInput(state: MatchState, car: CarState): PlayerInput {
   let boost = false;
 
   // Kickoff behavior scaled by difficulty (hold slightly down when boosting on kickoff so bot stays grounded!)
-  const isKickoff = Math.hypot(ball.x, ball.vx) < 1.2 && state.tick % 600 < 240;
+  // Better bots always charge the opening kickoff. Charging every later one too makes them score straight from most kickoffs.
+  const isOpening = state.scoreBlue + state.scoreOrange === 0 && !state.isOvertime && state.tick - (state.kickoffTick ?? -Infinity) < 240;
+  const isKickoff = Math.hypot(ball.x, ball.vx) < 1.2 && (state.tick % 600 < 240 || (skill.kickoffBoost && isOpening));
   if (isKickoff) {
     moveX = attackDir * skill.throttle;
     boost = skill.kickoffBoost && car.boost > 25;

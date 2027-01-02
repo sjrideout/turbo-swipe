@@ -36,6 +36,16 @@ import { initOfflinePwa } from './offline';
 /** How long a bot match waits after the player comes back to the game, in seconds. */
 const RESUME_WAIT = 3;
 
+/** What the player chose in Settings. */
+interface SavedSettings {
+  music: number;
+  sfx: number;
+  muted: boolean;
+  gfx: 'balanced' | 'ultra';
+  fastAerial: boolean;
+  airRoll: boolean;
+}
+
 /** Waits between tries to get back into a lobby, in milliseconds. */
 const RETRY_WAITS = [300, 1000, 2000, 4000, 8000];
 
@@ -165,9 +175,15 @@ class TurboSwipeApp {
         setAddressLobby(msg.roomCode);
         this.setLobbyNotice('');
         this.showActiveLobbyView(msg.roomCode);
-        if (msg.state.phase !== 'lobby') {
+        const wasPlaying = this.appMode === 'online';
+        if (wasPlaying) this.centerBanner.hidden = true;
+        if (msg.state.phase === 'finished' ? wasPlaying : msg.state.phase !== 'lobby') {
           this.enterOnlineMatch(msg.state);
           if (msg.state.phase === 'finished') this.showPostMatch();
+        } else if (wasPlaying) {
+          // Nobody was left to play on, so the server ended the match
+          this.backToLobby();
+          this.setLobbyNotice('That match ended while you were disconnected.');
         }
       },
       onLobbyUpdate: (msg) => {
@@ -180,9 +196,10 @@ class TurboSwipeApp {
         this.renderActiveLobbyPlayers();
       },
       onSnapshot: (state, events) => {
-        if (state.phase !== 'lobby' && this.appMode !== 'online') {
-          this.enterOnlineMatch(state);
-        }
+        const isMatch = state.phase !== 'lobby' && state.phase !== 'finished';
+        // Either player can start the rematch, so the other one's result card has to go too
+        const isRematch = this.appMode === 'online' && this.matchState?.phase === 'finished';
+        if (isMatch && (this.appMode !== 'online' || isRematch)) this.enterOnlineMatch(state);
         this.matchState = state;
         if (events.length > 0) this.handleGameEvents(events);
       },
@@ -192,11 +209,10 @@ class TurboSwipeApp {
         this.pingEl.textContent = `${ms} ms`;
       },
       onDisconnect: (reason) => {
-        if (this.appMode === 'online') {
-          this.returnToHome();
-          this.showBanner('DISCONNECTED', 'LOST CONNECTION', 'Returning to main menu', 2200);
-        } else if (reason === 'lost' && this.lobby) {
+        if (reason === 'lost' && this.lobby) {
           this.retryLobby();
+        } else if (this.appMode === 'online') {
+          this.quitLostMatch();
         } else {
           const text = reason === 'full' ? 'That lobby is full right now.' : 'You opened this lobby in another tab.';
           this.leaveLobby(text, true);
@@ -206,6 +222,7 @@ class TurboSwipeApp {
 
     this.initDialogLightDismissFallback();
     this.bindUi();
+    this.bindSettings();
     this.renderGarageUi();
     this.syncDifficultyUi();
     this.updateHomeCarCaption();
@@ -426,6 +443,76 @@ class TurboSwipeApp {
     }
   }
 
+  private savedSettings(): Partial<SavedSettings> {
+    try {
+      return JSON.parse(localStorage.getItem('ts_settings') || '{}') ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveSettings(change: Partial<SavedSettings>): void {
+    try {
+      localStorage.setItem('ts_settings', JSON.stringify({ ...this.savedSettings(), ...change }));
+    } catch {
+      // storage is full or blocked, so the choice only lasts for this visit
+    }
+  }
+
+  /** Connects the Settings controls, and puts them back the way the player left them. */
+  private bindSettings(): void {
+    const saved = this.savedSettings();
+
+    const slider = (id: string, key: 'music' | 'sfx', apply: (v: number) => void) => {
+      const el = document.getElementById(id) as HTMLInputElement;
+      const value = saved[key];
+      if (typeof value === 'number' && value >= 0 && value <= 100) {
+        el.value = String(value);
+        apply(value / 100);
+      }
+      el.addEventListener('input', () => {
+        apply(Number(el.value) / 100);
+        this.saveSettings({ [key]: Number(el.value) });
+      });
+    };
+    slider('range-music', 'music', (v) => this.sound.setMusicVolume(v));
+    slider('range-sfx', 'sfx', (v) => this.sound.setSfxVolume(v));
+
+    if (saved.muted === true) {
+      this.sound.setMuted(true);
+      document.getElementById('btn-hud-audio')!.textContent = '🔇';
+    }
+
+    const setGfx = (gfx: 'balanced' | 'ultra') => {
+      for (const b of document.querySelectorAll<HTMLButtonElement>('[data-gfx]')) b.classList.toggle('active', b.dataset.gfx === gfx);
+      this.renderer.setQuality(gfx);
+    };
+    if (saved.gfx === 'balanced') setGfx('balanced');
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-gfx]')) {
+      btn.addEventListener('click', () => {
+        const gfx = btn.dataset.gfx === 'balanced' ? 'balanced' : 'ultra';
+        setGfx(gfx);
+        this.saveSettings({ gfx });
+      });
+    }
+
+    const toggle = (id: string, key: 'fastAerial' | 'airRoll', buttonId: string) => {
+      const el = document.getElementById(id) as HTMLInputElement;
+      const button = document.getElementById(buttonId)!;
+      if (saved[key] === false) {
+        el.checked = false;
+        button.hidden = true;
+      }
+      el.addEventListener('change', () => {
+        button.hidden = !el.checked;
+        this.measureActionButtons();
+        this.saveSettings({ [key]: el.checked });
+      });
+    };
+    toggle('toggle-fast-aerial', 'fastAerial', 'btn-air-jump-boost');
+    toggle('toggle-air-roll', 'airRoll', 'btn-air-roll');
+  }
+
   private bindUi(): void {
     const nameInput = document.getElementById('pilot-name-input') as HTMLInputElement;
     nameInput.value = this.playerName;
@@ -496,6 +583,8 @@ class TurboSwipeApp {
       }
     });
 
+    document.getElementById('btn-pm-lobby')!.addEventListener('click', () => this.backToLobby());
+
     document.getElementById('btn-hud-reset')!.addEventListener('click', () => {
       if (this.appMode === 'local' && this.matchState) resetKickoff(this.matchState);
     });
@@ -504,37 +593,11 @@ class TurboSwipeApp {
     audioBtn.addEventListener('click', () => {
       const muted = this.sound.toggleMute();
       audioBtn.textContent = muted ? '🔇' : '🔊';
+      this.saveSettings({ muted });
     });
 
     document.getElementById('btn-quick-chat-toggle')!.addEventListener('click', () => {
       this.quickChatBar.hidden = !this.quickChatBar.hidden;
-    });
-
-    const musicSlider = document.getElementById('range-music') as HTMLInputElement;
-    musicSlider.addEventListener('input', () => this.sound.setMusicVolume(Number(musicSlider.value) / 100));
-
-    const sfxSlider = document.getElementById('range-sfx') as HTMLInputElement;
-    sfxSlider.addEventListener('input', () => this.sound.setSfxVolume(Number(sfxSlider.value) / 100));
-
-    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-gfx]')) {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('[data-gfx]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.renderer.setQuality(btn.dataset.gfx === 'balanced' ? 'balanced' : 'ultra');
-      });
-    }
-
-    const fastAerialToggle = document.getElementById('toggle-fast-aerial') as HTMLInputElement;
-    fastAerialToggle.addEventListener('change', () => {
-      document.getElementById('btn-air-jump-boost')!.hidden = !fastAerialToggle.checked;
-      this.measureActionButtons();
-    });
-
-    const airRollToggle = document.getElementById('toggle-air-roll') as HTMLInputElement | null;
-    airRollToggle?.addEventListener('change', () => {
-      const btn = document.getElementById('btn-air-roll');
-      if (btn) btn.hidden = !airRollToggle.checked;
-      this.measureActionButtons();
     });
 
     // Lobby controls
@@ -730,9 +793,10 @@ class TurboSwipeApp {
       return;
     }
     if (document.getElementById('lobby-notice')!.textContent === OFFLINE_NOTICE) this.setLobbyNotice('');
-    this.setServerStatus(`Online • ${health.rooms ?? 0} active rooms`);
+    this.setServerStatus('Online');
     try {
       const rooms = await this.net.listRooms();
+      this.setServerStatus(`Online • ${rooms.length} open ${rooms.length === 1 ? 'room' : 'rooms'}`);
       this.renderPublicRoomList(rooms);
     } catch {
       document.getElementById('public-room-list')!.innerHTML = '';
@@ -812,12 +876,28 @@ class TurboSwipeApp {
     if (!this.lobby || document.hidden) return; // visibilitychange tries again
     const wait = RETRY_WAITS[this.lobbyRetries++];
     if (wait === undefined) {
+      if (this.appMode === 'online') return this.quitLostMatch();
       this.leaveLobby(`Could not reach lobby ${this.lobby.code}. Check your connection and try again.`, true);
       return;
     }
     this.setLobbyNotice(`Connecting to lobby ${this.lobby.code}…`);
+    if (this.appMode === 'online' && this.postmatchCard.hidden) {
+      this.sound.setBoostActive(false);
+      this.showBanner('CONNECTION LOST', 'RECONNECTING', 'Getting you back into the match', 20_000);
+    }
     if (this.lobbyRetryTimer) clearTimeout(this.lobbyRetryTimer);
     this.lobbyRetryTimer = setTimeout(() => this.connectLobby(), wait);
+  }
+
+  private quitLostMatch(): void {
+    this.returnToHome();
+    this.showBanner('DISCONNECTED', 'LOST CONNECTION', 'Returning to main menu', 2200);
+  }
+
+  /** From a finished online match to the lobby, still connected, to change teams or settings. */
+  private backToLobby(): void {
+    this.showHome();
+    this.openLobbyDialog();
   }
 
   private leaveLobby(notice = '', isErr = false): void {
@@ -1169,6 +1249,10 @@ class TurboSwipeApp {
 
   private returnToHome(): void {
     this.leaveLobby();
+    this.showHome();
+  }
+
+  private showHome(): void {
     this.endWarmUp();
     this.appMode = 'home';
     this.matchState = null;
@@ -1268,6 +1352,7 @@ class TurboSwipeApp {
 
     const recordEl = document.getElementById('pm-record')!;
     recordEl.hidden = this.appMode !== 'local';
+    document.getElementById('btn-pm-lobby')!.hidden = this.appMode !== 'online';
     if (this.appMode === 'local') recordEl.textContent = this.recordBotMatch(won);
 
     const statsEl = document.getElementById('pm-stats')!;
@@ -1398,7 +1483,8 @@ class TurboSwipeApp {
         this.onlineInputTimer = 0;
         this.net.sendInput(input);
       }
-      if (this.matchState.phase === 'playing') {
+      // Without a connection nothing corrects the guess, and the ball would drift away
+      if (this.matchState.phase === 'playing' && this.net.playerId) {
         const extrapDt = Math.min(dt, 0.016);
         this.matchState.ball.x += this.matchState.ball.vx * extrapDt;
         this.matchState.ball.y = Math.max(
