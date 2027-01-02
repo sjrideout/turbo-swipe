@@ -7,6 +7,7 @@ const VIEW = { width: 844, height: 390 };
 
 await smoke({
   site: join(import.meta.dirname, '../client/dist'),
+  address: 'https://turbo-swipe.rideout.xyz/',
   view: VIEW,
   ready: () => !document.getElementById('boot-loader'),
   offline: true,
