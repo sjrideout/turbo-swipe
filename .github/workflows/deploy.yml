@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   publish:
-    uses: sjrideout/Rideout-arcade/.github/workflows/publish.yml@kit-v6
+    uses: sjrideout/Rideout-arcade/.github/workflows/publish.yml@kit-v8
     with:
       cache: npm
       install: |
@@ -23,6 +23,7 @@ jobs:
         npm run build
         npm --workspace=server/cloudflare run typecheck
         npm run kit
+        npm run shared -- --check
         npm run offline
       # Side by side, because they don't depend on each other
       test: |

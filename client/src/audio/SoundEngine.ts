@@ -1,3 +1,4 @@
+import { keepSound } from '../shared/sound.js';
 import type { GameEvent } from '@turbo-swipe/shared';
 
 export type MusicMood = 'menu' | 'arena' | 'overtime';
@@ -38,9 +39,11 @@ interface TrackManifest {
 }
 
 export class SoundEngine {
-  private ctx: AudioContext | null = null;
-  private dead = false;
-  private watchdogTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly keeper =
+    typeof window === 'undefined' ? null : keepSound({ build: (ac) => this.build(ac), lost: () => this.forget() });
+  private get ctx(): AudioContext | null {
+    return this.keeper?.ctx ?? null;
+  }
 
   private masterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
@@ -81,11 +84,6 @@ export class SoundEngine {
       for (const evt of ['touchend', 'pointerup', 'click', 'keydown']) {
         window.addEventListener(evt, () => this.unlock(), { capture: true, passive: true });
       }
-      document.addEventListener('visibilitychange', () => {
-        if (!this.ctx || this.ctx.state === 'closed') return;
-        if (document.hidden) this.ctx.suspend().catch(() => {});
-        else this.ctx.resume().catch(() => {});
-      });
     }
   }
 
@@ -104,53 +102,36 @@ export class SoundEngine {
     }
   }
 
+  /** Every tap does this. Starting, pausing and recovering is the same in every game: ../shared/sound.js */
   unlock(): void {
+    this.keeper?.wake();
+    const ac = this.ctx;
+    if (!ac) return;
     try {
-      if (this.ctx && (this.dead || this.ctx.state === 'closed')) {
-        const old = this.ctx;
-        this.ctx = null;
-        this.activeMusic = null;
-        this.synthOutlet = null;
-        this.boostLoopSrc = null;
-        this.sfxBuffers.clear();
-        this.sfxLoading = false;
-        if (old.state !== 'closed') old.close().catch(() => {});
-      }
-      this.dead = false;
-
-      if (!this.ctx) {
-        const Ctor =
-          window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!Ctor) return;
-        this.ctx = new Ctor();
-        this.buildAudioGraph(this.ctx);
-        this.startMood(this.currentMood);
-        void this.preloadSfxBuffers(this.ctx);
-      }
-
-      const ac = this.ctx;
-      const t0 = ac.currentTime;
-      if (ac.state !== 'running') ac.resume().catch(() => {});
       // Prime iOS Safari AudioContext synchronously inside user gesture with a 1-sample silent buffer
-      try {
-        const silent = ac.createBuffer(1, 1, 22050);
-        const src = ac.createBufferSource();
-        src.buffer = silent;
-        src.connect(ac.destination);
-        src.start(0);
-      } catch {
-        // ignore
-      }
-      if (!this.activeMusic && !this.loadingMood && !this.synthTimer) {
-        this.startMood(this.currentMood);
-      }
-      clearTimeout(this.watchdogTimer);
-      this.watchdogTimer = setTimeout(() => {
-        this.dead = ac === this.ctx && !document.hidden && ac.currentTime === t0;
-      }, 700);
+      const src = ac.createBufferSource();
+      src.buffer = ac.createBuffer(1, 1, 22050);
+      src.connect(ac.destination);
+      src.start(0);
+      if (!this.activeMusic && !this.loadingMood && !this.synthTimer) this.startMood(this.currentMood);
     } catch {
       // ignore
     }
+  }
+
+  private build(ac: AudioContext): void {
+    this.buildAudioGraph(ac);
+    this.startMood(this.currentMood);
+    void this.preloadSfxBuffers(ac);
+  }
+
+  /** The phone took the sound away for good, so none of these work any more */
+  private forget(): void {
+    this.activeMusic = null;
+    this.synthOutlet = null;
+    this.boostLoopSrc = null;
+    this.sfxBuffers.clear();
+    this.sfxLoading = false;
   }
 
   private buildAudioGraph(ac: AudioContext): void {
