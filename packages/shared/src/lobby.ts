@@ -1,6 +1,6 @@
 // Rules that both lobby servers and the game share. Everything here treats what a player sends as untrusted.
 import { BOOST_SWATCHES, CAR_CATALOG, EXPLOSION_CATALOG, WRAP_CATALOG } from './constants.js';
-import type { CarCosmetics, Team } from './types.js';
+import type { CarCosmetics, PlayerInput, Team } from './types.js';
 import { createDefaultCosmetics } from './physics.js';
 
 /** Why the server closed a lobby connection. */
@@ -60,4 +60,20 @@ export async function publicPlayerId(key: unknown): Promise<string | undefined> 
   if (typeof key !== 'string' || !/^[0-9a-f]{32}$/.test(key)) return undefined;
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`turbo-swipe:${key}`));
   return Array.from(new Uint8Array(hash).slice(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** What a player says they hold. The others get a copy, so only the known fields pass. */
+export function cleanInput(raw: unknown): PlayerInput {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const axis = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
+  const input: PlayerInput = {
+    moveX: axis(r.moveX),
+    moveY: axis(r.moveY),
+    jump: !!r.jump,
+    jumpPressed: !!r.jumpPressed,
+    boost: !!r.boost,
+    airRoll: !!r.airRoll,
+  };
+  if (Number.isSafeInteger(r.seq) && (r.seq as number) >= 0) input.seq = r.seq as number;
+  return input;
 }

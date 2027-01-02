@@ -13,6 +13,7 @@ import {
   ServerMessage,
   Team,
   cleanCosmetics,
+  cleanInput,
   cleanName,
   computeBotInput,
   createCar,
@@ -35,6 +36,7 @@ interface ConnectedPlayer {
   socket: RoomSocket;
   info: LobbyPlayerInfo;
   input: PlayerInput;
+  inputTicks: number; // physics steps that used this input
   pendingJumpEdge: boolean;
 }
 
@@ -165,6 +167,7 @@ export class GameRoomController {
         cosmetics: createDefaultCosmetics(team),
       },
       input: { moveX: 0, moveY: 0, jump: false, jumpPressed: false, boost: false, airRoll: false },
+      inputTicks: 0,
       pendingJumpEdge: false,
     };
     this.players.set(playerId, player);
@@ -302,11 +305,9 @@ export class GameRoomController {
       }
 
       case 'input': {
-        if (!msg.input || typeof msg.input !== 'object') return;
-        if (msg.input.jumpPressed) {
-          player.pendingJumpEdge = true;
-        }
-        player.input = msg.input;
+        player.input = cleanInput(msg.input);
+        player.inputTicks = 0;
+        if (player.input.jumpPressed) player.pendingJumpEdge = true;
         break;
       }
 
@@ -397,6 +398,7 @@ export class GameRoomController {
             jumpPressed: p.pendingJumpEdge,
           };
           p.pendingJumpEdge = false;
+          p.inputTicks++;
         }
         for (const car of this.state.cars) {
           if (car.isBot) {
@@ -449,6 +451,7 @@ export class GameRoomController {
     this.broadcast({
       type: 'snapshot',
       state: this.state,
+      inputs: Object.fromEntries([...this.players.values()].map((p) => [p.id, { input: p.input, ticks: p.inputTicks }])),
       events,
       serverTime: Date.now(),
     });

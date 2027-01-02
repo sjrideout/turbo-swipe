@@ -98,6 +98,10 @@ try {
   await until(() => a2.snap.state.phase === 'playing', 'play starts');
   d2.send({ type: 'input', input: { moveX: 1, moveY: 0, jump: false, jumpPressed: false, boost: true, airRoll: false } });
   await until(() => d2.snap.state.cars[seat].isBoosting, 'holding Boost boosts');
+  d2.send({ type: 'input', input: { moveX: 'left', moveY: 7, boost: true, seq: 41, junk: 'x'.repeat(500) } });
+  await until(() => a2.snap.inputs?.[d2.welcome.playerId]?.input.seq === 41, 'messages say which input the server is using');
+  const used = a2.snap.inputs[d2.welcome.playerId];
+  check(used.ticks > 0 && used.input.moveX === 0 && used.input.moveY === 1 && !('junk' in used.input), 'and for how long, without passing on made-up values');
   await sleep(1000);
   check(!d2.snap.state.cars[seat].isBoosting, 'the car stops when the phone goes quiet');
 

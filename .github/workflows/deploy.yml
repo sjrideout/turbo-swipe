@@ -25,6 +25,7 @@ jobs:
         npm run kit
       # Side by side, because they don't depend on each other
       test: |
+        node tests/prediction.mjs
         node tests/smoke.mjs & smoke=$!
         node tests/lobby-server.mjs & server=$!
         wait $server; wait $smoke

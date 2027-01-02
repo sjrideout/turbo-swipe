@@ -29,6 +29,7 @@ import { Renderer3D } from './game/Renderer3D';
 import { TouchControls } from './game/TouchControls';
 import { WarmUp } from './game/WarmUp';
 import { NetClient } from './game/NetClient';
+import { Prediction } from './game/Prediction';
 import { SoundEngine } from './audio/SoundEngine';
 import { SocialStore, lobbyFromAddress, lobbyLink, setAddressLobby, tabId } from './social';
 import { initOfflinePwa } from './offline';
@@ -95,6 +96,7 @@ class TurboSwipeApp {
   private lastFrameMs = performance.now();
   private bannerTimeout: ReturnType<typeof setTimeout> | null = null;
   private onlineInputTimer = 0;
+  private prediction = new Prediction();
   private onlineLobbyPlayers: LobbyPlayerInfo[] = [];
   private onlineRoomMode: '1v1' | '2v2' = '1v1';
   private onlineFillBots = true;
@@ -195,13 +197,16 @@ class TurboSwipeApp {
         this.rememberLobbyPeople();
         this.renderActiveLobbyPlayers();
       },
-      onSnapshot: (state, events) => {
+      onSnapshot: (state, events, inputs) => {
         const isMatch = state.phase !== 'lobby' && state.phase !== 'finished';
         // Either player can start the rematch, so the other one's result card has to go too
         const isRematch = this.appMode === 'online' && this.matchState?.phase === 'finished';
         if (isMatch && (this.appMode !== 'online' || isRematch)) this.enterOnlineMatch(state);
-        this.matchState = state;
-        if (events.length > 0) this.handleGameEvents(events);
+        this.prediction.snapshot(state, inputs, this.localPlayerId ?? '');
+        this.matchState = this.prediction.view();
+        // Your own jumps were already shown and heard when you pressed the button
+        const news = events.filter((e) => !this.prediction.isOwnJump(e));
+        if (news.length > 0) this.handleGameEvents(news);
       },
       onQuickChat: (msg) => this.pushChatToast(msg.playerName, msg.text, msg.team),
       onPing: (ms) => {
@@ -1158,7 +1163,8 @@ class TurboSwipeApp {
   private enterOnlineMatch(state: MatchState): void {
     this.lobbyDialog.close();
     this.appMode = 'online';
-    this.matchState = state;
+    this.prediction.snapshot(state, undefined, this.localPlayerId ?? '');
+    this.matchState = this.prediction.view();
     this.homeOverlay.hidden = true;
     this.hudOverlay.hidden = false;
     this.postmatchCard.hidden = true;
@@ -1479,18 +1485,16 @@ class TurboSwipeApp {
     } else if (this.appMode === 'online' && this.matchState) {
       const input = this.controls.sample();
       this.onlineInputTimer += dt;
-      if (input.jumpPressed || this.onlineInputTimer >= 1 / 60) {
-        this.onlineInputTimer = 0;
-        this.net.sendInput(input);
-      }
-      // Without a connection nothing corrects the guess, and the ball would drift away
-      if (this.matchState.phase === 'playing' && this.net.playerId) {
-        const extrapDt = Math.min(dt, 0.016);
-        this.matchState.ball.x += this.matchState.ball.vx * extrapDt;
-        this.matchState.ball.y = Math.max(
-          PHYSICS.BALL_RADIUS,
-          this.matchState.ball.y + this.matchState.ball.vy * extrapDt
-        );
+      // Without a connection nothing corrects the guess, and everything would drift away
+      if (this.net.playerId) {
+        // At most 60 messages a second on fast screens, a little under the time of one frame at 60
+        if (input.jumpPressed || this.onlineInputTimer >= 0.012) {
+          this.onlineInputTimer = 0;
+          this.net.sendInput(this.prediction.input(input));
+        }
+        const jumps = this.prediction.step(dt);
+        if (jumps.length > 0) this.handleGameEvents(jumps);
+        this.matchState = this.prediction.view();
       }
       this.updateHud();
     }
