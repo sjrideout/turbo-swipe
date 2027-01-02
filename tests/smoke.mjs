@@ -11,6 +11,7 @@ await smoke({
   view: VIEW,
   ready: () => !document.getElementById('boot-loader'),
   offline: true,
+  sound: true,
   play: async ({ page, check }) => {
     // A new player's first match opens with the warm-up, and skipping it starts the match.
     await page.click('#btn-play-1v1');

@@ -31,6 +31,7 @@ const check = (ok, what) => void (ok ? console.log('ok   ' + what) : problems.pu
   const songs = new Set(), realFetch = fetch;
   globalThis.window = { addEventListener() {} };
   globalThis.document = { addEventListener() {} };
+  globalThis.addEventListener = () => {};
   globalThis.fetch = async () => ({ ok: false });
   const engine = new SoundEngine();
   await new Promise(r => setTimeout(r, 20));
@@ -38,7 +39,7 @@ const check = (ok, what) => void (ok ? console.log('ok   ' + what) : problems.pu
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
   const ctx = any();
   ctx.decodeAudioData = async () => { const song = { duration: 60 }; songs.add(song); return song; };
-  engine.ctx = ctx;
+  engine.keeper = { ctx };
   engine.musicBus = any();
   for (const mood of ['menu', 'arena', 'overtime', 'menu']) { engine.setMood(mood); await new Promise(r => setTimeout(r, 20)); }
   const seen = new Set(), kept = [];
@@ -48,10 +49,10 @@ const check = (ok, what) => void (ok ? console.log('ok   ' + what) : problems.pu
     if (songs.has(v)) return void kept.push(v);
     for (const x of v instanceof Map ? v.values() : Object.values(v)) look(x);
   };
-  look({ ...engine, ctx: null, activeMusic: null });
+  look({ ...engine, keeper: null, activeMusic: null });
   check(songs.size >= 3 && engine.activeMusic?.mood === 'menu', 'each part of the game has its music');
   check(kept.length === 0, `songs that stopped are let go (${kept.length} kept)`);
-  delete globalThis.window; delete globalThis.document;
+  delete globalThis.window; delete globalThis.document; delete globalThis.addEventListener;
   globalThis.fetch = realFetch;
 }
 
