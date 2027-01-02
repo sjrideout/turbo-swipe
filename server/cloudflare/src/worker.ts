@@ -13,6 +13,7 @@ import {
   ServerMessage,
   Team,
   cleanCosmetics,
+  cleanInput,
   cleanName,
   computeBotInput,
   createCar,
@@ -265,6 +266,7 @@ interface CfPlayer {
   info: LobbyPlayerInfo;
   input: PlayerInput;
   inputAt: number;
+  inputTicks: number; // physics steps that used this input
   pendingJumpEdge: boolean;
 }
 
@@ -373,6 +375,7 @@ export class GameRoom {
         },
         input: NO_INPUT,
         inputAt: 0,
+        inputTicks: 0,
         pendingJumpEdge: false,
       };
       this.players.set(playerId, player);
@@ -547,9 +550,9 @@ export class GameRoom {
         if (this.state.phase === 'finished') this.startMatch();
         break;
       case 'input':
-        if (!msg.input || typeof msg.input !== 'object') break;
-        if (msg.input.jumpPressed) player.pendingJumpEdge = true;
-        player.input = msg.input;
+        player.input = cleanInput(msg.input);
+        player.inputTicks = 0;
+        if (player.input.jumpPressed) player.pendingJumpEdge = true;
         player.inputAt = Date.now();
         break;
       case 'quick_chat': {
@@ -629,6 +632,7 @@ export class GameRoom {
           const input = now - p.inputAt > INPUT_TIMEOUT_MS ? NO_INPUT : p.input;
           inputs[p.id] = { ...input, jumpPressed: p.pendingJumpEdge };
           p.pendingJumpEdge = false;
+          p.inputTicks++;
         }
         for (const car of this.state.cars) {
           if (car.isBot) inputs[car.id] = computeBotInput(this.state, car);
@@ -694,7 +698,11 @@ export class GameRoom {
   private broadcastSnapshot(): void {
     const events = this.queuedEvents;
     this.queuedEvents = [];
-    this.broadcast({ type: 'snapshot', state: this.state, events, serverTime: Date.now() });
+    const now = Date.now();
+    const inputs = Object.fromEntries(
+      [...this.players.values()].map((p) => [p.id, { input: now - p.inputAt > INPUT_TIMEOUT_MS ? NO_INPUT : p.input, ticks: p.inputTicks }])
+    );
+    this.broadcast({ type: 'snapshot', state: this.state, inputs, events, serverTime: now });
   }
 
   private sendTo(player: CfPlayer, msg: ServerMessage): void {

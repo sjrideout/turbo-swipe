@@ -22,7 +22,13 @@ export interface PlayerInput {
   jumpPressed: boolean; // edge-triggered press
   boost: boolean;
   airRoll: boolean;
-  seq?: number;
+  seq?: number;       // online: the player's own count of steps when this input began
+}
+
+/** The input the server is using for a player, and for how many physics steps it has. */
+export interface UsedInput {
+  input: PlayerInput;
+  ticks: number;
 }
 
 export interface CarState {
@@ -170,7 +176,7 @@ export type ClientMessage =
 export type ServerMessage =
   | { type: 'welcome'; playerId: string; roomCode: string; roomName: string; mode: '1v1' | '2v2'; fillBots: boolean; botDifficulty: BotDifficulty; isPublic: boolean; players: LobbyPlayerInfo[]; state: MatchState }
   | { type: 'lobby_update'; players: LobbyPlayerInfo[]; mode: '1v1' | '2v2'; fillBots: boolean; botDifficulty: BotDifficulty; isPublic: boolean }
-  | { type: 'snapshot'; state: MatchState; events: GameEvent[]; serverTime: number }
+  | { type: 'snapshot'; state: MatchState; inputs?: Record<string, UsedInput>; events: GameEvent[]; serverTime: number }
   | { type: 'quick_chat'; playerId: string; playerName: string; team: Team; text: string }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'error'; message: string };

@@ -11,6 +11,7 @@ import {
   RoomSummary,
   ServerMessage,
   Team,
+  UsedInput,
 } from '@turbo-swipe/shared';
 
 export type DisconnectReason = 'lost' | 'full' | 'replaced';
@@ -18,7 +19,7 @@ export type DisconnectReason = 'lost' | 'full' | 'replaced';
 export interface NetCallbacks {
   onWelcome: (msg: Extract<ServerMessage, { type: 'welcome' }>) => void;
   onLobbyUpdate: (msg: Extract<ServerMessage, { type: 'lobby_update' }>) => void;
-  onSnapshot: (state: MatchState, events: GameEvent[]) => void;
+  onSnapshot: (state: MatchState, events: GameEvent[], inputs?: Record<string, UsedInput>) => void;
   onQuickChat: (msg: Extract<ServerMessage, { type: 'quick_chat' }>) => void;
   onPing: (ms: number) => void;
   onDisconnect: (reason: DisconnectReason) => void;
@@ -131,7 +132,7 @@ export class NetClient {
           this.callbacks.onLobbyUpdate(msg);
           break;
         case 'snapshot':
-          this.callbacks.onSnapshot(msg.state, msg.events);
+          this.callbacks.onSnapshot(msg.state, msg.events, msg.inputs);
           break;
         case 'quick_chat':
           this.callbacks.onQuickChat(msg);

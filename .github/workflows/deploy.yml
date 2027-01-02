@@ -31,6 +31,7 @@ jobs:
       # Side by side, because they don't depend on each other
       - timeout-minutes: 5
         run: |
+          node tests/prediction.mjs
           node tests/smoke.mjs & smoke=$!
           node tests/lobby-server.mjs & server=$!
           wait $server; wait $smoke

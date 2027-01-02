@@ -314,6 +314,20 @@ function endRegulation(state: MatchState, events: GameEvent[]): void {
   }
 }
 
+const GOAL_SLOW_MOTION = 0.42;
+
+/**
+ * Moves the cars and the ball one step without deciding anything: no goals, demolitions or clock.
+ * An online game runs this ahead of the server, which has the last word on those.
+ */
+export function stepBodies(state: MatchState, inputsByPlayerId: Record<string, PlayerInput>): GameEvent[] {
+  const events: GameEvent[] = [];
+  state.tick++;
+  const dt = PHYSICS.FIXED_DT * (state.phase === 'goal' ? GOAL_SLOW_MOTION : 1);
+  stepPhysicsBody(state, inputsByPlayerId, dt, events, false);
+  return events;
+}
+
 export function stepMatch(
   state: MatchState,
   inputsByPlayerId: Record<string, PlayerInput>,
@@ -347,8 +361,7 @@ export function stepMatch(
   if (state.phase === 'goal') {
     state.phaseTimer -= dt;
     // Keep simulating slow-mo physics during goal celebration for awesome knockback!
-    const slowDt = dt * 0.42;
-    stepPhysicsBody(state, inputsByPlayerId, slowDt, events, false);
+    stepPhysicsBody(state, inputsByPlayerId, dt * GOAL_SLOW_MOTION, events, false);
     if (state.phaseTimer <= 0) {
       if (state.isOvertime || state.timeRemaining <= 0) {
         // The clock had already run out, so there is nothing left to kick off for
