@@ -14,52 +14,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm --workspace=server/cloudflare run typecheck
-      - run: npm install --no-save playwright@1.63.0
-      - run: npx playwright install --with-deps chromium
+  publish:
+    uses: sjrideout/Rideout-arcade/.github/workflows/publish.yml@kit-v2
+    with:
+      cache: npm
+      install: |
+        npm ci
+        npm run build
+        npm --workspace=server/cloudflare run typecheck
+        npm run kit
       # Side by side, because they don't depend on each other
-      - timeout-minutes: 5
-        run: |
-          node tests/smoke.mjs & smoke=$!
-          node tests/lobby-server.mjs & server=$!
-          wait $server; wait $smoke
-          node tests/lobby.mjs
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        with:
-          name: dist
-          path: client/dist
-
-  deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm --workspace=packages/shared run build
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: client/dist
-      - uses: cloudflare/wrangler-action@v3
-        with:
-          wranglerVersion: '4'
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: 46afa50c9ac72739c7fef8822be82e33
-          workingDirectory: server/cloudflare
+      test: |
+        node tests/smoke.mjs & smoke=$!
+        node tests/lobby-server.mjs & server=$!
+        wait $server; wait $smoke
+        node tests/lobby.mjs
+      site: client/dist
+      worker: server/cloudflare
+      deploy-install: |
+        npm ci
+        npm --workspace=packages/shared run build
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
