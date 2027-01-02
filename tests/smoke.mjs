@@ -1,5 +1,5 @@
 // Opens the finished game in a browser and plays a little. The shared part is in https://github.com/sjrideout/Rideout-arcade/tree/main/kit
-// Run it with: npm run build && npm run kit && npx playwright install chromium && node tests/smoke.mjs
+// Run it with: npm run build && npm run kit && npm run offline && npx playwright install chromium && node tests/smoke.mjs
 import { join } from 'node:path';
 import { smoke } from 'game-kit/smoke.mjs';
 

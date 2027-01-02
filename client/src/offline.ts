@@ -1,4 +1,4 @@
-// Content-hashed Offline PWA Updater (adapted from critter-crate/src/offline.ts)
+// The page's side of the offline copy. The copy itself (sw.js) is made by the shared kit: npm run offline
 // Keeps Turbo Swipe cached on iPhone 17+ Home Screen for instant offline launches,
 // and reloads silently only while on the Home Screen (never mid-match!).
 let updateReady = false;
