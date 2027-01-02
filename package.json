@@ -10,6 +10,7 @@
     "server/cloudflare"
   ],
   "scripts": {
+    "kit": "npm install --no-save https://codeload.github.com/sjrideout/Rideout-arcade/tar.gz/refs/tags/kit-v2",
     "dev": "npm run dev:server & npm run dev:client",
     "dev:client": "npm --workspace=client run dev",
     "dev:server": "npm --workspace=server/cloudrun run dev",

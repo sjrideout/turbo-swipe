@@ -16,7 +16,7 @@ const check = (ok, what) => void (ok ? console.log('ok   ' + what) : fail(what))
 setTimeout(async () => { fail('took longer than 3 minutes'); await stop(); process.exit(1); }, 180_000);
 const browser = await chromium.launch({
   // GitHub's machines have no graphics chip and draw in software; GPU=1 uses the real one, which is much faster
-  args: process.env.GPU ? ['--use-angle=metal', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+  args: process.env.GPU ? ['--mute-audio', '--use-angle=metal', '--ignore-gpu-blocklist'] : ['--mute-audio', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 });
 
 async function player(name, options, share) {
