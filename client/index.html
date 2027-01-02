@@ -11,6 +11,20 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Turbo Swipe" />
     <meta name="theme-color" content="#070520" />
+    <!-- iPhones show white while a home screen game opens, unless the page gives them a picture that fits the screen exactly. -->
+    <style>html { background: #050816; }</style>
+    <script>
+      // The iPhone saves the picture when the game is added to the home screen, so only Safari needs it, not the added game.
+      if (navigator.standalone === false) for (const way of ['portrait', 'landscape']) {
+        const sides = [screen.width, screen.height].sort((a, b) => a - b);
+        if (way === 'landscape') sides.reverse();
+        const c = Object.assign(document.createElement('canvas'), { width: sides[0] * devicePixelRatio, height: sides[1] * devicePixelRatio });
+        const g = c.getContext('2d');
+        g.fillStyle = '#050816';
+        g.fillRect(0, 0, c.width, c.height);
+        document.head.append(Object.assign(document.createElement('link'), { rel: 'apple-touch-startup-image', media: `(orientation: ${way})`, href: c.toDataURL() }));
+      }
+    </script>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./icon-180.png" />

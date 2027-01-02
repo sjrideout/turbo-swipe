@@ -2240,7 +2240,7 @@ export class Renderer3D {
     }
   }
 
-  render(dt: number, state: MatchState | null, localPlayerId: string | null): void {
+  render(dt: number, state: MatchState | null, localPlayerId: string | null, held = false): void {
     // Self-heal any iOS Safari / PWA rotation or address-bar aspect mismatch immediately
     const canvas = this.renderer.domElement;
     const cw = Math.round(canvas.clientWidth);
@@ -2294,7 +2294,8 @@ export class Renderer3D {
     this.updateJumbotron(state.scoreBlue, state.scoreOrange, sub);
 
     // Instant Goal Replay: record ~60Hz snapshots during live play, then play back in 0.55x slow-mo during goal celebration!
-    if (state.phase === 'playing' && state.mode !== 'freeplay') {
+    // A held match stands still, which would show up as a freeze in the replay.
+    if (state.phase === 'playing' && state.mode !== 'freeplay' && !held) {
       this.replayActive = false;
       this.replaySampleAccum += dt;
       if (this.replaySampleAccum >= 1 / 60) {
