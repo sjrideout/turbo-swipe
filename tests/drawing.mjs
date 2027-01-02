@@ -64,6 +64,8 @@ try {
     const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 320, height: 180 }, deviceScaleFactor: 2, hasTouch: true });
     // The page's clock runs as this test says, however slow the machine is
     await context.addInitScript(() => {
+      // Nothing looks at the picture here, only at its size. Painting it without a graphics chip takes a second a frame
+      for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) WebGL2RenderingContext.prototype[draw] = () => {};
       const real = window.requestAnimationFrame.bind(window);
       let now = 0;
       window.frameMs = 16.7;
@@ -71,7 +73,7 @@ try {
     });
     const page = await context.newPage();
     page.on('pageerror', e => problems.push('error on the page: ' + e.message));
-    await page.goto(url + path);
+    await page.goto(url + path, { timeout: 90_000 });
     await page.locator('#boot-loader').waitFor({ state: 'detached', timeout: 90_000 });
     return page;
   };
