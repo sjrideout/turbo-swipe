@@ -1,4 +1,4 @@
-import { GameEvent } from '@turbo-swipe/shared';
+import type { GameEvent } from '@turbo-swipe/shared';
 
 export type MusicMood = 'menu' | 'arena' | 'overtime';
 type SfxName =
@@ -60,7 +60,6 @@ export class SoundEngine {
   // Seamless padded Lyria 4 loops
   private manifest: TrackManifest = { padSeconds: 0.25, tracks: {} };
   private musicRawBytes = new Map<MusicMood, ArrayBuffer>();
-  private decodedMusic = new Map<MusicMood, AudioBuffer>();
   private loadingMood: MusicMood | null = null;
   private activeMusic: { mood: MusicMood; src: AudioBufferSourceNode; gain: GainNode } | null = null;
   public lyriaReadyCount = 0;
@@ -332,28 +331,26 @@ export class SoundEngine {
     if (!this.ctx || !this.musicBus) return;
     if (this.activeMusic?.mood === mood || this.loadingMood === mood) return;
     this.loadingMood = mood;
-    let buf = this.decodedMusic.get(mood);
-    if (!buf) {
-      try {
-        let raw = this.musicRawBytes.get(mood);
-        if (raw) {
-          raw = raw.slice(0);
-        } else {
-          const res = await fetch(url.replace(/^\/+/, ''));
-          if (!res.ok) throw new Error('missing');
-          raw = await res.arrayBuffer();
-          this.musicRawBytes.set(mood, raw.slice(0));
-        }
-        buf = await this.ctx.decodeAudioData(raw);
-        this.decodedMusic.set(mood, buf);
-      } catch {
-        if (this.loadingMood === mood) this.loadingMood = null;
-        this.startSynth(mood);
-        return;
+    // Unpacked songs are large (tens of MB each), so only the one that is playing stays in memory
+    let buf: AudioBuffer;
+    try {
+      let raw = this.musicRawBytes.get(mood);
+      if (raw) {
+        raw = raw.slice(0);
+      } else {
+        const res = await fetch(url.replace(/^\/+/, ''));
+        if (!res.ok) throw new Error('missing');
+        raw = await res.arrayBuffer();
+        this.musicRawBytes.set(mood, raw.slice(0));
       }
+      buf = await this.ctx.decodeAudioData(raw);
+    } catch {
+      if (this.loadingMood === mood) this.loadingMood = null;
+      this.startSynth(mood);
+      return;
     }
     if (this.loadingMood === mood) this.loadingMood = null;
-    if (this.currentMood !== mood || !this.ctx || !this.musicBus) return;
+    if (this.currentMood !== mood || this.activeMusic?.mood === mood || !this.ctx || !this.musicBus) return;
 
     this.fadeOutActiveLyria();
     const pad = this.manifest.padSeconds ?? 0.25;

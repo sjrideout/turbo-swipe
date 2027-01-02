@@ -29,7 +29,9 @@ jobs:
         node tests/smoke.mjs & smoke=$!
         node tests/lobby-server.mjs & server=$!
         wait $server; wait $smoke
+        node tests/drawing.mjs & drawing=$!
         node tests/lobby.mjs
+        wait $drawing
       site: client/dist
       worker: server/cloudflare
       deploy-install: |

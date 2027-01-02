@@ -17,6 +17,7 @@ import {
   PHYSICS,
   Team,
 } from '@turbo-swipe/shared';
+import { Sharpness } from './Sharpness';
 import { getCarWrapMaps } from './WrapTextures';
 import {
   createBoostPlumeMaterial,
@@ -108,6 +109,8 @@ interface ReplayFrame {
   cars: ReplayCarFrame[];
 }
 
+/** With ?sharp in the address, phones get smooth edges and a finer picture, to try out before it becomes the default. */
+const FINER = new URLSearchParams(location.search).has('sharp');
 const MAX_PARTICLES = 420;
 const TRAIL_SEGMENTS = 22;
 const CAR_TRAIL_SEGMENTS = 14;
@@ -236,10 +239,7 @@ export class Renderer3D {
 
   // Adaptive DPR & Dynamic Resolution Scaling for locked iPhone FPS
   private quality: 'ultra' | 'balanced' = 'ultra';
-  private drsScale = 1.0;
-  private drsFrameAccum = 0;
-  private drsFrameCount = 0;
-  private drsLastAdjust = 0;
+  private sharpness = new Sharpness([1, 0.86, 0.72]); // shares of the finest picture
   private sunLight!: THREE.DirectionalLight;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -284,7 +284,7 @@ export class Renderer3D {
     const bloomScale = this.isMobile ? 0.35 : 0.5;
     const rt = new THREE.WebGLRenderTarget(initW, initH, {
       type: THREE.HalfFloatType,
-      samples: this.isMobile ? 0 : 4,
+      samples: this.isMobile && !FINER ? 0 : 4,
     });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -520,16 +520,16 @@ export class Renderer3D {
   setQuality(q: 'ultra' | 'balanced'): void {
     this.quality = q;
     this.renderer.shadowMap.enabled = q === 'ultra';
-    this.drsScale = 1.0;
+    this.sharpness.reset();
     this.applyPixelRatio();
   }
 
   /**
-   * Smart iPhone DPR cap + Dynamic Resolution Scaling (DRS).
+   * How many pixels to draw: a cap for phones, and less for as long as the game can't keep up.
    */
   private applyPixelRatio(w?: number, h?: number): void {
-    const baseMax = this.quality === 'ultra' ? (this.isMobile ? 1.85 : 2.0) : 1.35;
-    const targetDpr = Math.max(1.0, Math.min(window.devicePixelRatio || 1, baseMax) * this.drsScale);
+    const baseMax = this.quality === 'ultra' ? (this.isMobile && !FINER ? 1.85 : 2.0) : 1.35;
+    const targetDpr = Math.max(1.0, Math.min(window.devicePixelRatio || 1, baseMax) * this.sharpness.level);
     this.renderer.setPixelRatio(targetDpr);
     this.composer.setPixelRatio(targetDpr);
     const canvas = this.renderer.domElement;
@@ -543,28 +543,8 @@ export class Renderer3D {
   }
 
   private updateDynamicResolution(dt: number): void {
-    if (this.clockSec < 2.2) return;
-    this.drsFrameAccum += dt;
-    this.drsFrameCount++;
-    if (this.drsFrameCount < 45) return;
-
-    const avgMs = (this.drsFrameAccum / this.drsFrameCount) * 1000;
-    this.drsFrameAccum = 0;
-    this.drsFrameCount = 0;
-
-    if (this.clockSec - this.drsLastAdjust < 1.6) return;
-
-    let nextScale = this.drsScale;
-    if (avgMs > 18.5 && this.drsScale > 0.72) {
-      nextScale = Math.max(0.72, this.drsScale - 0.08);
-    } else if (avgMs < 11.0 && this.drsScale < 1.0) {
-      nextScale = Math.min(1.0, this.drsScale + 0.06);
-    }
-    if (Math.abs(nextScale - this.drsScale) > 0.01) {
-      this.drsScale = nextScale;
-      this.drsLastAdjust = this.clockSec;
-      this.applyPixelRatio();
-    }
+    // The first seconds are slow while the graphics chip prepares, which says nothing about the match
+    if (this.clockSec >= 2.2 && this.sharpness.frame(dt * 1000)) this.applyPixelRatio();
   }
 
   private handleResize = (): void => {
