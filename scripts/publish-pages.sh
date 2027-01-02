@@ -5,6 +5,8 @@ cd "$ROOT_DIR"
 
 npm --workspace=packages/shared run build
 npm --workspace=client run build
+npm run kit
+npm run offline
 touch client/dist/.nojekyll
 
 TMP_DIR="$(mktemp -d)"
