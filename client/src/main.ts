@@ -33,6 +33,9 @@ import { SoundEngine } from './audio/SoundEngine';
 import { SocialStore, lobbyFromAddress, lobbyLink, setAddressLobby, tabId } from './social';
 import { initOfflinePwa } from './offline';
 
+/** How long a bot match waits after the player comes back to the game, in seconds. */
+const RESUME_WAIT = 3;
+
 /** Waits between tries to get back into a lobby, in milliseconds. */
 const RETRY_WAITS = [300, 1000, 2000, 4000, 8000];
 
@@ -77,6 +80,8 @@ class TurboSwipeApp {
   private actionSpots: { el: HTMLElement; x: number; y: number; r: number; faded: boolean }[] = [];
   private localPlayerId: string | null = 'local-p1';
   private accumulator = 0;
+  // Seconds left before a bot match goes on after the player left the game and came back
+  private resumeLeft = 0;
   private lastFrameMs = performance.now();
   private bannerTimeout: ReturnType<typeof setTimeout> | null = null;
   private onlineInputTimer = 0;
@@ -209,6 +214,9 @@ class TurboSwipeApp {
     window.addEventListener('resize', () => {
       this.updateOrientationHint();
       this.measureActionButtons();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.holdMatch();
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden || !this.lobby) return;
@@ -1141,6 +1149,7 @@ class TurboSwipeApp {
     resetKickoff(state);
     this.matchState = state;
     this.accumulator = 0;
+    this.resumeLeft = 0;
 
     this.homeOverlay.hidden = true;
     this.hudOverlay.hidden = false;
@@ -1170,6 +1179,32 @@ class TurboSwipeApp {
     this.sound.setBoostActive(false);
     this.sound.setMood('menu');
     this.renderer.setMode('showcase', this.cosmetics);
+  }
+
+  /** The game stands still while it is out of sight. This makes it count down before it goes on. */
+  private holdMatch(): void {
+    const s = this.matchState;
+    if (this.appMode !== 'local' || !s || s.mode === 'freeplay') return;
+    if (s.phase === 'playing') {
+      this.resumeLeft = RESUME_WAIT;
+      this.sound.setBoostActive(false);
+    } else if (s.phase === 'countdown' || s.phase === 'overtime_countdown') {
+      s.phaseTimer = PHYSICS.COUNTDOWN_TIME;
+    }
+  }
+
+  private countDownToResume(dt: number): void {
+    const before = Math.ceil(this.resumeLeft);
+    const first = this.resumeLeft === RESUME_WAIT;
+    this.resumeLeft = Math.max(0, this.resumeLeft - dt);
+    const left = Math.ceil(this.resumeLeft);
+    if (left === 0) {
+      this.sound.playEvents([{ type: 'kickoff' }]);
+      this.showBanner('', 'GO!', '', 650, true);
+    } else if (first || left !== before) {
+      this.sound.playEvents([{ type: 'countdown', value: left }]);
+      this.showBanner('GET READY', String(left), '', 1100, true);
+    }
   }
 
   private handleGameEvents(events: GameEvent[]): void {
@@ -1331,7 +1366,11 @@ class TurboSwipeApp {
     const dt = Math.min(0.05, (now - this.lastFrameMs) / 1000);
     this.lastFrameMs = now;
 
-    if (this.appMode === 'local' && this.matchState) {
+    const held = this.appMode === 'local' && this.resumeLeft > 0;
+    if (held) {
+      this.controls.sample(); // drops a jump tapped during the countdown
+      this.countDownToResume(dt);
+    } else if (this.appMode === 'local' && this.matchState) {
       const input = this.controls.sample();
       let pendingJump = input.jumpPressed;
       this.accumulator += dt;
@@ -1370,7 +1409,7 @@ class TurboSwipeApp {
       this.updateHud();
     }
 
-    this.renderer.render(dt, this.matchState, this.localPlayerId);
+    this.renderer.render(dt, this.matchState, this.localPlayerId, held);
     this.fadeActionButtons();
     requestAnimationFrame(this.loop);
   };

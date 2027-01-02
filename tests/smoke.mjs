@@ -54,6 +54,23 @@ try {
   await page.click('#btn-hud-menu');
   await page.click('#btn-play-1v1');
   check(!(await page.locator('#warmup').isVisible()), 'the warm-up only comes once');
+  // Leaving a match and coming back counts down before the clock runs again.
+  const look = (hidden) => page.evaluate((h) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  const clock = () => page.locator('#match-timer').innerText();
+  await page.setViewportSize({ width: 320, height: 148 }); // a small picture draws faster, and this waits for about 8 seconds of play
+  await page.waitForFunction(() => document.getElementById('match-timer').textContent < '1:59');
+  await look(true);
+  await look(false);
+  await page.locator('#center-banner', { hasText: 'GET READY' }).waitFor();
+  const stopped = await clock();
+  await page.locator('#banner-main', { hasText: '1' }).waitFor();
+  check((await clock()) === stopped, 'the match waits for a countdown after the player comes back');
+  await page.waitForFunction((t) => document.getElementById('match-timer').textContent < t, stopped);
+  check(true, 'the match goes on after the countdown');
+  await page.setViewportSize(VIEW);
   await page.click('#btn-hud-menu');
 
   // Every picture and icon that phones and link previews ask for.
