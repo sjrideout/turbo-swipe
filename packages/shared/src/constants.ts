@@ -40,6 +40,7 @@ export const PHYSICS = {
   BOOST_LIFTOFF_IMPULSE: 8.8,
   BOOST_DRAIN: 42.0,
   BOOST_GROUND_REGEN: 62.0,
+  BOOST_RESTART: 35.0, // a drained tank fires again by itself once it is this full
   BOOST_FLIP_RESET_BONUS: 35.0,
 
   AIR_TURN_RATE: 12.2,

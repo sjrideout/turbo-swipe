@@ -77,12 +77,44 @@ try {
   check(a2.lobby.players.filter(p => p.isHost).length === 1, 'there is one host');
   await until(() => a2.me().pid === a.me().pid, 'the permanent id stays the same');
 
+  const own = a2.me().team;
+  a2.send({ type: 'set_team', team: own });
+  await sleep(300);
+  check(a2.me().team === own, 'asking for the team you are on changes nothing');
+  a2.send({ type: 'set_team', team: own === 'blue' ? 'orange' : 'blue' });
   a2.send({ type: 'start_match' });
   await until(() => d.snap?.state.cars.length === 4, 'the match starts');
   const late = connect(room.code, { sid: 'e', name: 'Late' });
   await until(() => late.snap?.state.cars.some(x => x.id === late.welcome.playerId && !x.isBot), "a friend who opens the link mid-match takes over a bot's car");
 
-  for (const x of [a2, b, d, late]) x.ws.close();
+  // Losing the connection mid-match gives back the same car, not just any bot's
+  const carOf = p => p.snap?.state.cars.findIndex(x => x.id === p.welcome.playerId);
+  const seat = carOf(d);
+  d.ws.close();
+  await until(() => a2.snap.state.cars[seat].isBot, 'a bot drives for someone who drops out');
+  const d2 = connect(room.code, { sid: 'd', name: 'Back' });
+  await until(() => carOf(d2) === seat && !d2.snap.state.cars[seat].isBot, 'coming back gives them their own car');
+
+  await until(() => a2.snap.state.phase === 'playing', 'play starts');
+  d2.send({ type: 'input', input: { moveX: 1, moveY: 0, jump: false, jumpPressed: false, boost: true, airRoll: false } });
+  await until(() => d2.snap.state.cars[seat].isBoosting, 'holding Boost boosts');
+  await sleep(1000);
+  check(!d2.snap.state.cars[seat].isBoosting, 'the car stops when the phone goes quiet');
+
+  for (const x of [a2, b, d2, late]) x.ws.close();
+
+  const pair = await post('/api/rooms', { mode: '2v2', isPublic: false });
+  const h = connect(pair.code, { sid: 'h' });
+  await until(() => h.me(), 'a new 2v2 lobby opens');
+  const g = connect(pair.code, { sid: 'g' });
+  await until(() => h.lobby.players.length === 2, 'and a friend joins');
+  await until(() => g.me(), 'who is told about it too');
+  g.send({ type: 'set_team', team: h.me().team });
+  await until(() => h.lobby.players[0].team === h.lobby.players[1].team, 'both pick the same team');
+  h.send({ type: 'set_config', mode: '1v1' });
+  await until(() => h.lobby.mode === '1v1' && h.lobby.players[0].team !== h.lobby.players[1].team, 'changing to 1v1 puts them on different teams');
+  h.ws.close();
+  g.ws.close();
   await sleep(500);
   if (!given) {
     await worker.stop();

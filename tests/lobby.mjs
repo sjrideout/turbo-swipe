@@ -42,6 +42,7 @@ const open = async (page, path = '/') => {
   await page.locator('#boot-loader').waitFor({ state: 'detached' });
 };
 const shot = (page, name) => SHOTS && page.screenshot({ path: join(SHOTS, name + '.png') });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const list = (page, id) => page.locator(`#${id}`).innerText();
 
 try {
@@ -117,6 +118,15 @@ try {
   check((await list(host, 'saved-lobby-list')).includes(code), 'one tap does not remove a lobby');
   await host.click('#saved-lobby-list .btn-mini');
   check(!(await host.locator('#saved-lobby-list-section').isVisible()), 'a second tap removes it');
+
+  await open(host, `/?lobby=${code}`);
+  await host.locator('#lobby-room-view').waitFor();
+  await friend.click('#btn-lobby-start');
+  await host.locator('#hud-overlay').waitFor();
+  await host.evaluate(() => window.sockets.at(-1).close());
+  await host.waitForFunction(() => window.sockets.length > 1 && window.sockets.at(-1).readyState === 1, null, { polling: 100 });
+  await sleep(500);
+  check(await host.locator('#hud-overlay').isVisible(), 'a connection lost mid-match goes back into the match');
 } catch (e) {
   fail(e.stack);
   await Promise.all(browser.contexts().flatMap(c => c.pages()).map((p, i) => shot(p, `failed-${i}`)));

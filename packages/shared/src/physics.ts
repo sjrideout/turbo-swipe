@@ -154,6 +154,7 @@ export function resetKickoff(state: MatchState): void {
     car.normalY = 1;
     car.boost = 100;
     car.isBoosting = false;
+    car.boostSpent = false;
     car.hasFlip = true;
     car.flipTimer = 0;
     car.jumpHoldTimer = 0;
@@ -299,6 +300,20 @@ function resolveArenaBounds(x: number, y: number, radius: number, allowGoalEntry
   return { x: px, y: py, contacts };
 }
 
+/** Time is up: overtime if the score is level, otherwise the match is over. */
+function endRegulation(state: MatchState, events: GameEvent[]): void {
+  if (state.scoreBlue === state.scoreOrange) {
+    state.isOvertime = true;
+    resetKickoff(state);
+    state.phase = 'overtime_countdown';
+    state.phaseTimer = PHYSICS.COUNTDOWN_TIME;
+    events.push({ type: 'overtime' });
+  } else {
+    state.phase = 'finished';
+    events.push({ type: 'match_end', team: state.scoreBlue > state.scoreOrange ? 'blue' : 'orange' });
+  }
+}
+
 export function stepMatch(
   state: MatchState,
   inputsByPlayerId: Record<string, PlayerInput>,
@@ -322,6 +337,7 @@ export function stepMatch(
     if (state.phaseTimer <= 0) {
       state.phase = 'playing';
       state.phaseTimer = 0;
+      state.kickoffTick = state.tick;
       events.push({ type: 'kickoff' });
     }
     // During countdown, keep cars locked in kickoff positions (revving allowed cosmetically)
@@ -334,9 +350,9 @@ export function stepMatch(
     const slowDt = dt * 0.42;
     stepPhysicsBody(state, inputsByPlayerId, slowDt, events, false);
     if (state.phaseTimer <= 0) {
-      if (state.isOvertime) {
-        state.phase = 'finished';
-        events.push({ type: 'match_end', team: state.scoreBlue > state.scoreOrange ? 'blue' : 'orange' });
+      if (state.isOvertime || state.timeRemaining <= 0) {
+        // The clock had already run out, so there is nothing left to kick off for
+        endRegulation(state, events);
       } else {
         resetKickoff(state);
         state.phase = 'countdown';
@@ -362,18 +378,8 @@ export function stepMatch(
         // Rocket League 0-second rule: match only ends once ball touches the floor!
         const ballOnFloor = state.ball.y <= PHYSICS.BALL_RADIUS + 0.14 && Math.abs(state.ball.vy) < 4.0;
         if (ballOnFloor) {
-          if (state.scoreBlue === state.scoreOrange) {
-            state.isOvertime = true;
-            resetKickoff(state);
-            state.phase = 'overtime_countdown';
-            state.phaseTimer = PHYSICS.COUNTDOWN_TIME;
-            events.push({ type: 'overtime' });
-            return events;
-          } else {
-            state.phase = 'finished';
-            events.push({ type: 'match_end', team: state.scoreBlue > state.scoreOrange ? 'blue' : 'orange' });
-            return events;
-          }
+          endRegulation(state, events);
+          return events;
         }
       }
     }
@@ -510,7 +516,7 @@ function stepPhysicsBody(
         const accel = reversing ? PHYSICS.GROUND_BRAKE : PHYSICS.GROUND_ACCEL;
         let nextTangVel = curTangVel + driveInput * accel * dt;
         // Soft clamp ground speed unless boosting
-        const cap = input.boost ? PHYSICS.MAX_SPEED : PHYSICS.GROUND_MAX_SPEED;
+        const cap = input.boost && !car.boostSpent ? PHYSICS.MAX_SPEED : PHYSICS.GROUND_MAX_SPEED;
         if (Math.abs(nextTangVel) > cap && Math.sign(nextTangVel) === Math.sign(driveInput)) {
           nextTangVel = curTangVel + (cap * Math.sign(driveInput) - curTangVel) * Math.min(1, dt * 6);
         }
@@ -567,7 +573,10 @@ function stepPhysicsBody(
 
     // ROCKET BOOST — lifts you straight into the air like Rocket League Sideswipe!
     const wasBoosting = car.isBoosting;
-    car.isBoosting = input.boost && car.boost > 0.5;
+    // Without this, holding Boost on an empty tank spends every drop as it comes back, in tiny hops that stop the car driving
+    if (!input.boost || car.boost >= PHYSICS.BOOST_RESTART) car.boostSpent = false;
+    else if (car.boost <= 0.5) car.boostSpent = true;
+    car.isBoosting = input.boost && !car.boostSpent;
     if (car.isBoosting) {
       // Pressing boost on the floor/walls launches the car airborne (unless actively pushing straight down!)
       if (car.grounded) {

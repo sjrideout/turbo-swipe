@@ -508,9 +508,13 @@ export class SoundEngine {
   }
 
   toggleMute(): boolean {
-    this.muted = !this.muted;
-    if (this.masterGain) this.masterGain.gain.value = this.muted ? 0 : 1;
+    this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.masterGain) this.masterGain.gain.value = muted ? 0 : 1;
   }
 
   playEvents(events: GameEvent[]): void {

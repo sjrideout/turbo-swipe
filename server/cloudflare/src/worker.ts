@@ -234,7 +234,7 @@ export class LobbyDirectory {
     if (url.pathname === '/quickmatch') {
       const { mode } = (await request.json()) as { mode: '1v1' | '2v2' };
       for (const r of this.rooms.values()) {
-        if (r.isPublic && r.mode === mode && r.players > 0 && r.players < r.maxPlayers && r.phase === 'lobby') {
+        if (r.isPublic && r.mode === mode && r.players > 0 && r.players < r.maxPlayers && (r.phase === 'lobby' || r.phase === 'finished')) {
           const { updatedAt: _u, ...rest } = r;
           return jsonResponse({ room: rest });
         }
@@ -245,6 +245,12 @@ export class LobbyDirectory {
     return jsonResponse({ error: 'Unknown directory route' }, 404);
   }
 }
+
+/** The directory forgets a lobby after two quiet minutes, so a waiting lobby says it is still there this often. */
+const DIRECTORY_REFRESH_MS = 45_000;
+
+/** A game in view sends input many times a second. After this long without any, the car stops instead of driving on. */
+const INPUT_TIMEOUT_MS = 700;
 
 /** How long an unused lobby keeps its settings. */
 const KEEP_LOBBY_MS = 90 * 24 * 60 * 60 * 1000;
@@ -258,8 +264,11 @@ interface CfPlayer {
   ws: WebSocket;
   info: LobbyPlayerInfo;
   input: PlayerInput;
+  inputAt: number;
   pendingJumpEdge: boolean;
 }
+
+const NO_INPUT: PlayerInput = { moveX: 0, moveY: 0, jump: false, jumpPressed: false, boost: false, airRoll: false };
 
 /**
  * Authoritative 120Hz Physics Game Room Durable Object
@@ -275,6 +284,9 @@ export class GameRoom {
   private botDifficulty: BotDifficulty = 'chill';
   private state: MatchState = createInitialMatchState('1v1');
   private players = new Map<string, CfPlayer>();
+  /** Which car each browser tab had in this match, so someone who drops out gets the same one back. */
+  private carByTab = new Map<string, string>();
+  private syncedAt = 0;
   private loopTimer: ReturnType<typeof setInterval> | null = null;
   private lastTickMs = 0;
   private accumulator = 0;
@@ -359,7 +371,8 @@ export class GameRoom {
           isHost,
           cosmetics: createDefaultCosmetics(team),
         },
-        input: { moveX: 0, moveY: 0, jump: false, jumpPressed: false, boost: false, airRoll: false },
+        input: NO_INPUT,
+        inputAt: 0,
         pendingJumpEdge: false,
       };
       this.players.set(playerId, player);
@@ -428,10 +441,11 @@ export class GameRoom {
     }
   }
 
-  private pickTeam(requested?: Team): Team {
+  private pickTeam(requested?: Team, self?: CfPlayer): Team {
     let blue = 0;
     let orange = 0;
     for (const p of this.players.values()) {
+      if (p === self) continue;
       if (p.info.team === 'blue') blue++;
       else orange++;
     }
@@ -450,6 +464,7 @@ export class GameRoom {
       if (next) next.info.isHost = true;
     }
     const car = this.state.cars.find((c) => c.id === playerId);
+    if (car && removed.sid) this.carByTab.set(removed.sid, playerId);
     if (car && this.state.phase !== 'lobby' && this.players.size > 0) {
       car.isBot = true;
       car.botDifficulty = this.botDifficulty;
@@ -480,10 +495,11 @@ export class GameRoom {
       case 'join':
         player.info.name = cleanName(msg.name, 'Pilot');
         if (msg.cosmetics) player.info.cosmetics = cleanCosmetics(msg.cosmetics, player.info.team);
-        if (msg.team) player.info.team = this.pickTeam(msg.team);
+        if (msg.team) player.info.team = this.pickTeam(msg.team, player);
         // Joining mid-match takes over a bot's car, so a friend who opens the link late still gets to play
         if (this.state.phase !== 'lobby' && this.state.phase !== 'finished' && !this.state.cars.some((c) => c.id === playerId)) {
-          const botCar = this.state.cars.find((c) => c.isBot && c.team === player.info.team) ?? this.state.cars.find((c) => c.isBot);
+          const oldCar = player.sid ? this.carByTab.get(player.sid) : undefined;
+          const botCar = this.state.cars.find((c) => c.isBot && c.id === oldCar) ?? this.state.cars.find((c) => c.isBot && c.team === player.info.team) ?? this.state.cars.find((c) => c.isBot);
           if (botCar) {
             botCar.id = player.id;
             botCar.name = player.info.name;
@@ -501,21 +517,22 @@ export class GameRoom {
         void this.syncDirectory();
         break;
       case 'set_team':
-        if (this.state.phase === 'lobby') {
-          player.info.team = this.pickTeam(msg.team);
+        if (this.betweenMatches) {
+          player.info.team = this.pickTeam(msg.team, player);
           this.broadcastLobby();
         }
         break;
       case 'set_ready':
         player.info.ready = !!msg.ready;
         this.broadcastLobby();
-        if (this.state.phase === 'lobby' && this.players.size >= 2 && Array.from(this.players.values()).every((p) => p.info.ready)) {
+        if (this.betweenMatches && this.players.size >= 2 && Array.from(this.players.values()).every((p) => p.info.ready)) {
           this.startMatch();
         }
         break;
       case 'set_config':
-        if (!player.info.isHost || this.state.phase !== 'lobby') return;
+        if (!player.info.isHost || !this.betweenMatches) return;
         if (msg.mode === '2v2' || (msg.mode === '1v1' && this.players.size <= 2)) this.mode = msg.mode;
+        this.evenTeams();
         if (typeof msg.fillBots === 'boolean') this.fillBots = msg.fillBots;
         if (msg.botDifficulty && ['chill', 'rookie', 'pro', 'allstar'].includes(msg.botDifficulty)) this.botDifficulty = msg.botDifficulty;
         if (typeof msg.isPublic === 'boolean') this.isPublic = msg.isPublic;
@@ -533,6 +550,7 @@ export class GameRoom {
         if (!msg.input || typeof msg.input !== 'object') break;
         if (msg.input.jumpPressed) player.pendingJumpEdge = true;
         player.input = msg.input;
+        player.inputAt = Date.now();
         break;
       case 'quick_chat': {
         const text = String(msg.text || '').trim().slice(0, 32);
@@ -543,11 +561,25 @@ export class GameRoom {
       }
       case 'ping':
         this.sendTo(player, { type: 'pong', t: msg.t, serverTime: Date.now() });
+        if (Date.now() - this.syncedAt > DIRECTORY_REFRESH_MS) void this.syncDirectory();
         break;
     }
   }
 
+  /** Teams and settings can change before the first match and after each one. */
+  private get betweenMatches(): boolean {
+    return this.state.phase === 'lobby' || this.state.phase === 'finished';
+  }
+
+  /** Going from 2v2 to 1v1 can leave both players on one team. The host keeps theirs. */
+  private evenTeams(): void {
+    if (this.mode !== '1v1' || this.players.size !== 2) return;
+    const [a, b] = [...this.players.values()].sort((x, y) => Number(y.info.isHost) - Number(x.info.isHost));
+    if (a.info.team === b.info.team) b.info.team = a.info.team === 'blue' ? 'orange' : 'blue';
+  }
+
   private startMatch(): void {
+    this.carByTab.clear();
     this.state = createInitialMatchState(this.mode);
     const perTeam = this.mode === '2v2' ? 2 : 1;
     const blueHumans = Array.from(this.players.values()).filter((p) => p.info.team === 'blue');
@@ -594,7 +626,8 @@ export class GameRoom {
         this.accumulator -= PHYSICS.FIXED_DT;
         const inputs: Record<string, PlayerInput> = {};
         for (const p of this.players.values()) {
-          inputs[p.id] = { ...p.input, jumpPressed: p.pendingJumpEdge };
+          const input = now - p.inputAt > INPUT_TIMEOUT_MS ? NO_INPUT : p.input;
+          inputs[p.id] = { ...input, jumpPressed: p.pendingJumpEdge };
           p.pendingJumpEdge = false;
         }
         for (const car of this.state.cars) {
@@ -628,6 +661,7 @@ export class GameRoom {
   }
 
   private async syncDirectory(): Promise<void> {
+    this.syncedAt = Date.now();
     const dirStub = this.env.LOBBY_DIRECTORY.get(this.env.LOBBY_DIRECTORY.idFromName('global'));
     if (this.players.size === 0) {
       await dirStub.fetch(new Request('https://internal/remove', { method: 'POST', body: JSON.stringify({ code: this.code }) }));
